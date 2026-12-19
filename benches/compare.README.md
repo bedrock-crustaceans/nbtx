@@ -18,15 +18,16 @@ Run it with nightly because `simdnbt` uses `portable_simd`:
 
 ```sh
 rustup toolchain install nightly
-rustup run nightly cargo bench --bench compare --features bench-simdnbt
+rustup run nightly cargo bench --manifest-path benches/compare/Cargo.toml
 ```
 
 The repository's `rust-toolchain.toml` remains stable; the explicit `rustup run
-nightly` applies only to this optional benchmark. To focus on one table:
+nightly` applies only to this optional standalone benchmark crate. To focus on one
+table:
 
 ```sh
-rustup run nightly cargo bench --bench compare --features bench-simdnbt -- 'decode/'
-rustup run nightly cargo bench --bench compare --features bench-simdnbt -- 'encode/'
+rustup run nightly cargo bench --manifest-path benches/compare/Cargo.toml -- 'decode/'
+rustup run nightly cargo bench --manifest-path benches/compare/Cargo.toml -- 'encode/'
 ```
 
 Criterion's output includes the throughput table directly. Record the exact
