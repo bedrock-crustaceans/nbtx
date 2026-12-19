@@ -1,0 +1,156 @@
+name: Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "Benchmark suite to run"
+        required: true
+        default: "compare"
+        type: choice
+        options:
+          - compare
+          - codecs
+          - all
+      push_results:
+        description: "Commit and push updated benches/RESULT.md"
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup nightly toolchain
+        if: inputs.suite == 'compare' || inputs.suite == 'all'
+        uses: dtolnay/rust-toolchain@nightly
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: bench-${{ inputs.suite }}
+          shared-key: bench
+          workspaces: |
+            .
+            benches/compare
+          cache-on-failure: false
+
+      - name: Run codecs benchmark
+        if: inputs.suite == 'codecs' || inputs.suite == 'all'
+        run: cargo bench --bench codecs
+
+      - name: Run comparison benchmark
+        if: inputs.suite == 'compare' || inputs.suite == 'all'
+        run: |
+          set -o pipefail
+          cargo +nightly bench --manifest-path benches/compare/Cargo.toml | tee compare-bench.log
+
+      - name: Update benches/RESULT.md
+        if: inputs.suite == 'compare' || inputs.suite == 'all'
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import re
+          import subprocess
+
+          raw_log = pathlib.Path("compare-bench.log").read_text(encoding="utf-8")
+          log = re.sub(r"\x1b\[[0-9;]*m", "", raw_log)
+
+          cpu = "GitHub Actions (ubuntu-latest)"
+          try:
+              cpuinfo = pathlib.Path("/proc/cpuinfo").read_text(encoding="utf-8")
+              m = re.search(r"^model name\s*:\s*(.+)$", cpuinfo, re.MULTILINE)
+              if m:
+                  cpu = m.group(1).strip()
+          except OSError:
+              pass
+
+          toolchain = subprocess.check_output(
+              ["rustc", "+nightly", "-V"], text=True
+          ).strip()
+          commit = subprocess.check_output(
+              ["git", "rev-parse", "--short", "HEAD"], text=True
+          ).strip()
+
+          units = {
+              "B/s": 1.0,
+              "KiB/s": 1024.0,
+              "MiB/s": 1024.0 ** 2,
+              "GiB/s": 1024.0 ** 3,
+              "TiB/s": 1024.0 ** 4,
+          }
+
+          pattern = re.compile(
+              r"^compare/complex_player\.dat/(decode|encode)/(\S+)\s*\n"
+              r"\s*time:\s*\[[^\]]+\]\s*\n"
+              r"\s*thrpt:\s*\[\s*[0-9.]+\s+\S+\s+([0-9.]+)\s+(\S+)\s+[0-9.]+\s+\S+\s*\]",
+              re.MULTILINE,
+          )
+
+          results = {"decode": [], "encode": []}
+          for kind, lib, val_str, unit in pattern.findall(log):
+              val = float(val_str)
+              score = val * units.get(unit, 1.0)
+              display = f"{val:.3f} {unit}" if unit.startswith("GiB") else f"{val:.2f} {unit}"
+              results[kind].append((score, lib, display))
+
+          if not results["decode"] or not results["encode"]:
+              raise SystemExit("Failed to parse decode/encode results from compare-bench.log")
+
+          def render_table(rows):
+              lines = ["| Library | Throughput |", "| --- | --- |"]
+              for _, lib, display in sorted(rows, key=lambda r: r[0], reverse=True):
+                  if lib == "nbtx":
+                      lines.append(f"| **{lib}** | **{display}** |")
+                  else:
+                      lines.append(f"| {lib} | {display} |")
+              return "\n".join(lines)
+
+          content = "\n".join([
+              "# Latest Result",
+              "",
+              f"Measured with [the `compare` benchmark](compare.README.md) on `complex_player.dat` (`{commit}`):",
+              f"- **Machine**: {cpu}",
+              f"- **Toolchain**: {toolchain}",
+              "- 100 samples, 5-second measurement per benchmark.",
+              "",
+              "## Decode",
+              "",
+              render_table(results["decode"]),
+              "",
+              "## Encode",
+              "",
+              render_table(results["encode"]),
+              "",
+          ])
+
+          pathlib.Path("benches/RESULT.md").write_text(content, encoding="utf-8")
+          PY
+          rm -f compare-bench.log
+
+      - name: Commit and push results
+        if: inputs.push_results && (inputs.suite == 'compare' || inputs.suite == 'all')
+        run: |
+          if git diff --quiet -- benches/RESULT.md; then
+            echo "No changes to benches/RESULT.md"
+            exit 0
+          fi
+          git config user.name "github-actions[ci]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add benches/RESULT.md
+          bench_date="$(date -u +"%d.%m.%Y-%H.%M (UTC)")"
+          git commit -m "bench: update latest benchmark results (${bench_date})"
+          git pull --rebase origin "${{ github.ref_name }}"
+          git push origin "HEAD:${{ github.ref_name }}"
