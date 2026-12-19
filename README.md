@@ -157,6 +157,13 @@ cargo run --example snbt --features snbt
 | [`server_dat`](examples/server_dat.rs) | Decoding a real Minecraft `servers.dat`, with a schema and without. |
 | [`in_writer`](examples/in_writer.rs) | Embedding NBT inside a larger byte stream, and reading it back out. |
 
+### Benchmarks
+
+Run `cargo bench --bench codecs` to measure encoding and decoding across all three
+wire variants, with `fastnbt`, `na_nbt`, and `quartz_nbt` comparisons.
+See [the benchmark guide](benches/README.md) for workloads, methodology, baseline
+comparisons, and reproducibility notes.
+
 ### Contributing
 
 Bug fixes, features, docs and tests are all welcome - see [CONTRIBUTING.md](CONTRIBUTING.md) to get started.

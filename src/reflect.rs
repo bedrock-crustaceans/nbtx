@@ -440,7 +440,7 @@ fn int_fits_float(v: i64, mantissa: u32) -> bool {
     if m == 0 {
         return true;
     }
-    (u64::BITS - m.leading_zeros()) - m.trailing_zeros() <= mantissa
+    m.bit_width() - m.trailing_zeros() <= mantissa
 }
 
 /// `2^63`, the first `f64` above `i64::MAX`. Exactly representable, and the

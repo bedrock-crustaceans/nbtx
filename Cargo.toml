@@ -4,8 +4,11 @@ description = "A high-performance, ergonomic, pure Rust implementation of the Na
 version = "4.0.0"
 edition = "2024"
 authors = ["Ruben Adema", "theaddonn <theaddonn@gmail.com>"]
-repository = "https://github.com/bedrock-crustaceans/bedrockrs-nbt"
+repository = "https://github.com/bedrock-crustaceans/nbtx"
+readme = "README.md"
 license = "Apache-2.0"
+keywords = ["nbt", "minecraft", "bedrock", "snbt", "serialization"]
+categories = ["encoding", "parser-implementations", "game-development"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -84,5 +87,15 @@ required-features = ["nbt"]
 name = "in_writer"
 required-features = ["nbt"]
 
+[[bench]]
+name = "codecs"
+harness = false
+required-features = ["nbt"]
+
 [dev-dependencies]
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support", "html_reports"] }
+flate2 = "1"
+fastnbt = "2.6"
+na_nbt = { version = "0.3", default-features = false }
+quartz_nbt = "0.2"
 proptest = { version = "1.11.0", default-features = false, features = ["std"] }

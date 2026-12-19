@@ -1,0 +1,21 @@
+[package]
+name = "nbtx-bench-compare"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+nbtx = { path = "../.." }
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support", "html_reports"] }
+flate2 = "1"
+fastnbt = "2.6"
+na_nbt = { version = "0.3", default-features = false, features = ["nightly"] }
+quartz_nbt = "0.2"
+# simdnbt uses portable_simd and must be compiled with nightly Rust.
+simdnbt = "0.11"
+
+[[bench]]
+name = "compare"
+harness = false
