@@ -10,6 +10,8 @@ big-endian NBT input:
 
 - `nbtx` — owned `nbtx::Value`
 - `fastnbt` — owned `fastnbt::Value`
+- `na_nbt::owned` — owned `na_nbt::Value`
+- `na_nbt::borrow` — zero-copy borrowed `na_nbt::BorrowedDocument`
 - `quartz_nbt` — owned `NbtCompound`
 - `simdnbt::owned` — owned parser
 - `simdnbt::borrow` — borrowed tape parser, retaining a reference to the input

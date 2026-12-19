@@ -29,7 +29,7 @@ cargo bench --bench codecs --no-default-features --features nbt
 
 Criterion prints time per document and byte throughput. Results are stored under
 `target/criterion/`, which is ignored by Git. The defaults are 30 samples, a
-one-second warm-up, and a three-second measurement per case (30 cases total).
+one-second warm-up, and a three-second measurement per case (42 cases total).
 Criterion can extend the measurement time for slow cases. Use its CLI flags to
 change these settings.
 
@@ -52,21 +52,23 @@ fixtures before drawing conclusions about a particular application.
 
 ## What is compared
 
-| Wire format | nbtx | fastnbt | quartz_nbt |
-| --- | --- | --- | --- |
-| Big-endian, uncompressed | encode + decode | encode + decode | encode + decode |
-| Little-endian, uncompressed | encode + decode | — | — |
-| Varint little-endian | encode + decode | — | — |
+| Wire format | nbtx | fastnbt | na_nbt | quartz_nbt |
+| --- | --- | --- | --- | --- |
+| Big-endian, uncompressed | encode + decode | encode + decode | encode + decode | encode + decode |
+| Little-endian, uncompressed | encode + decode | — | encode + decode | — |
+| Varint little-endian | encode + decode | — | — | — |
 
-The stable comparison dependencies are `fastnbt` 2.6 and `quartz_nbt` 0.2; inspect
-`Cargo.lock` or `cargo tree` for the exact resolved versions. `simdnbt` 0.11
-requires nightly's `portable_simd`, so it is intentionally not a dependency of
-this stable-toolchain suite. No `RUSTC_BOOTSTRAP` or nightly override is needed.
+The stable comparison dependencies are `fastnbt` 2.6, `na_nbt` 0.3, and
+`quartz_nbt` 0.2; inspect `Cargo.lock` or `cargo tree` for the exact resolved
+versions. `simdnbt` 0.11 requires nightly's `portable_simd`, so it is
+intentionally isolated in [the comparison benchmark](compare.README.md) rather
+than this stable-toolchain suite. No `RUSTC_BOOTSTRAP` or nightly override is
+needed for `codecs`.
 
-All decoders receive the **same bytes** for a given big-endian fixture and
-materialize a full, owned, dynamically typed tree: `nbtx::Value`,
-`fastnbt::Value`, or `quartz_nbt::NbtCompound`. This does not compare an owned tree
-with a borrowed/lazy parser or with schema-specific deserialization. Encoding
+All decoders receive the **same bytes** for a given fixture and materialize a
+full, owned, dynamically typed tree: `nbtx::Value`, `fastnbt::Value`,
+`na_nbt::Value`, or `quartz_nbt::NbtCompound`. This does not compare an owned
+tree with a borrowed/lazy parser or with schema-specific deserialization. Encoding
 starts with each library's prebuilt tree and allocates a **fresh `Vec<u8>`** on
 each iteration. Inputs and outputs are black-boxed; allocation and output drop
 costs are included for both encode and decode. No compression or reusable output
@@ -110,29 +112,31 @@ not gate changes on noisy shared-runner timing thresholds.
 
 ## Latest Result
 
-This benchmark compared on 
+Measured with [the `compare` benchmark](compare.README.md) on `complex_player.dat`:
 - **Machine**: Intel Pentium G3260 @ 3.30 GHz
 - **Toolchain**: Rust nightly 1.103.0-nightly
-- 30 samples, 3-second measurement per benchmark.
+- 100 samples, 5-second measurement per benchmark.
 
 ### Decode
 
 | Library | Throughput |
 | --- | --- |
-| simdnbt::borrow | 1.883 GiB/s |
-| simdnbt::owned | 175.31 MiB/s |
-| quartz_nbt | 61.79 MiB/s |
-| simdnbt::owned | 175.31 MiB/s |
-| **nbtx** | **58.78 MiB/s** |
-| fastnbt | 58.33 MiB/s |
+| na_nbt::borrow | 2.568 GiB/s |
+| simdnbt::borrow | 1.663 GiB/s |
+| na_nbt::owned | 596.66 MiB/s |
+| simdnbt::owned | 171.10 MiB/s |
+| **nbtx** | **59.91 MiB/s** |
+| fastnbt | 56.89 MiB/s |
+| quartz_nbt | 49.99 MiB/s |
 
 ### Encode
 
-
 | Library | Throughput |
 | --- | --- |
-| simdnbt::owned | 1.417 GiB/s |
-| simdnbt::borrow | 1.076 GiB/s |
-| **nbtx** | **1.040 GiB/s** |
-| quartz_nbt | 474.87 MiB/s |
-| fastnbt | 159.19 MiB/s |
+| na_nbt::borrow | 30.817 GiB/s |
+| na_nbt::owned | 2.017 GiB/s |
+| simdnbt::owned | 1.244 GiB/s |
+| simdnbt::borrow | 956.06 MiB/s |
+| **nbtx** | **883.23 MiB/s** |
+| quartz_nbt | 436.45 MiB/s |
+| fastnbt | 156.69 MiB/s |

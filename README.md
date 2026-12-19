@@ -160,7 +160,7 @@ cargo run --example snbt --features snbt
 ### Benchmarks
 
 Run `cargo bench --bench codecs` to measure encoding and decoding across all three
-wire variants, with `fastnbt` and `quartz_nbt` comparisons for big-endian NBT.
+wire variants, with `fastnbt`, `na_nbt`, and `quartz_nbt` comparisons.
 See [the benchmark guide](benches/README.md) for workloads, methodology, baseline
 comparisons, and reproducibility notes.
 
