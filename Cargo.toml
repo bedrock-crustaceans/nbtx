@@ -24,6 +24,8 @@ snbt = []
 # via `--no-default-features` to drop the `indexmap` dependency.
 preserve_order = ["dep:indexmap", "facet/indexmap", "facet-core/indexmap"]
 default = ["nbt", "snbt", "preserve_order"]
+# Nightly-only benchmark comparison with simdnbt (portable_simd).
+bench-simdnbt = ["dep:simdnbt"]
 
 [dependencies]
 facet = { version = "0.50.0-rc.7", features = ["bstr"] }
@@ -35,6 +37,8 @@ byteorder = "1.5"
 integer-encoding = "4.1"
 bstr = { version = "1.0", default-features = false, features = ["std"] }
 indexmap = { version = "2.2", optional = true }
+# simdnbt uses portable_simd and must be compiled with nightly Rust.
+simdnbt = { version = "0.11", optional = true }
 
 # Every example exercises the binary NBT codec, so they all require the `nbt`
 # feature (skipped under `--no-default-features`); `snbt` additionally needs the
@@ -88,5 +92,19 @@ required-features = ["nbt"]
 name = "in_writer"
 required-features = ["nbt"]
 
+[[bench]]
+name = "codecs"
+harness = false
+required-features = ["nbt"]
+
+[[bench]]
+name = "compare"
+harness = false
+required-features = ["nbt", "bench-simdnbt"]
+
 [dev-dependencies]
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support", "html_reports"] }
+flate2 = "1"
+fastnbt = "2.6"
+quartz_nbt = "0.2"
 proptest = { version = "1.11.0", default-features = false, features = ["std"] }

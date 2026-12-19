@@ -47,6 +47,15 @@ Thank you for your interest in contributing to `nbtx`! This guide explains how t
    cargo test --no-default-features --features preserve_order
    ```
 
+## Benchmarks
+
+For codec performance changes, run the relevant cases before and after your
+change with `cargo bench --bench codecs`. Use
+`cargo bench --bench codecs -- --test` for a quick correctness smoke test.
+See [the benchmark guide](benches/README.md) for baseline commands, comparison
+libraries, workloads, and reporting requirements. Include your environment and
+measurements in the pull request rather than relying on shared CI runner timings.
+
 ## Commits
 
 Keep each commit focused on a single change with a clear subject describing what it does. Follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), matching recent history:
