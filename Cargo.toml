@@ -76,6 +76,38 @@ required-features = ["little-endian", "facet"]
 name = "serde"
 required-features = ["big-endian", "serde"]
 
+[[test]]
+name = "binary"
+required-features = ["java", "bedrock"]
+
+[[test]]
+name = "fixtures"
+required-features = ["java", "bedrock"]
+
+[[test]]
+name = "limits"
+required-features = ["java", "bedrock"]
+
+[[test]]
+name = "peak_memory"
+required-features = ["big-endian"]
+
+[[test]]
+name = "property"
+required-features = ["java", "bedrock"]
+
+[[test]]
+name = "small_stack"
+required-features = ["java", "bedrock"]
+
+[[test]]
+name = "reflect"
+required-features = ["facet", "java", "bedrock"]
+
+[[test]]
+name = "serde"
+required-features = ["serde", "java", "bedrock"]
+
 [dev-dependencies]
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 serde = { version = "1.0.230", features = ["derive"] }
