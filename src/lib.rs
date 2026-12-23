@@ -199,6 +199,9 @@ mod key;
 pub mod list;
 mod named;
 mod options;
+#[cfg(feature = "serde")]
+#[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
+pub mod serde;
 #[cfg(feature = "snbt")]
 #[cfg_attr(docsrs, doc(cfg(feature = "snbt")))]
 pub mod snbt;
