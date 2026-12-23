@@ -1,884 +1,538 @@
-use thiserror::Error;
+use std::fmt;
+use std::io;
 
-use crate::FieldType;
+use crate::Tag;
 
-/// Convenient type definition for `Result<T, nbt::Error>`.
-pub type Result<T> = std::result::Result<T, Error>;
+/// A `Result` with [`Error`] as the default error type.
+pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-/// The type tag was out of range.
-#[cfg(feature = "nbt")]
-#[derive(Error, Debug, Clone)]
-#[cfg_attr(
-    feature = "error-context",
-    error(
-        "unknown tag type was encountered `{found:#0x}` at `{at}`, it should be in the range 0-12"
-    )
-)]
-#[cfg_attr(
-    not(feature = "error-context"),
-    error("unknown tag type was encountered `{found:#0x}`, should be in the range 0-12",)
-)]
-pub struct TypeOutOfRange {
-    /// The found type
-    pub(crate) found: u8,
-    /// The name of the field being serialised/deserialised, or `"unknown"`
-    /// where the codec has no field context to attach (currently every site
-    /// but the document root).
-    #[cfg(feature = "error-context")]
-    pub(crate) at: String,
-    /// The index in the buffer/string where this error occurred. No codec path
-    /// tracks a position yet, so this is always `None`.
-    #[cfg(feature = "error-context")]
-    pub(crate) index: Option<usize>,
-}
-
-#[cfg(feature = "nbt")]
-impl TypeOutOfRange {
-    /// The type that the deserializer found.
-    #[inline]
-    pub fn found(&self) -> u8 {
-        self.found
-    }
-
-    /// The struct field at which the error occurred, or `"unknown"` when the
-    /// codec had no field context to attach.
-    #[cfg(feature = "error-context")]
-    #[inline]
-    pub fn at(&self) -> &str {
-        &self.at
-    }
-
-    /// The index into the buffer/string that the error occurred at. Always
-    /// `None`: no codec path records a position yet.
-    #[cfg(feature = "error-context")]
-    #[inline]
-    pub fn index(&self) -> &Option<usize> {
-        &self.index
-    }
-}
-
-/// The deserializer found a tag type that was unexpected.
-#[derive(Error, Debug, Clone)]
-#[cfg_attr(
-    feature = "error-context",
-    error("expected tag of type {expected}, found {actual} at field `{at}`")
-)]
-#[cfg_attr(
-    not(feature = "error-context"),
-    error("expected tag of type {expected}, found {actual}")
-)]
-pub struct UnexpectedType {
-    /// Type that the deserializer was expecting to find.
-    pub(crate) expected: FieldType,
-    /// Type that was found in the NBT stream.
-    pub(crate) actual: FieldType,
-    /// The name of the field being serialised/deserialised, or `"unknown"`
-    /// where the codec has no field context to attach (currently every site
-    /// but the document root).
-    #[cfg(feature = "error-context")]
-    pub(crate) at: String,
-    /// The index in the buffer/string where this error occurred. No codec path
-    /// tracks a position yet, so this is always `None`.
-    #[cfg(feature = "error-context")]
-    pub(crate) index: Option<usize>,
-}
-
-impl UnexpectedType {
-    /// The type that the deserializer expected to find.
-    #[inline]
-    pub fn expected(&self) -> FieldType {
-        self.expected
-    }
-
-    /// The type that the deserializer actually found.
-    #[inline]
-    pub fn found(&self) -> FieldType {
-        self.actual
-    }
-
-    /// The struct field at which the error occurred, or `"unknown"` when the
-    /// codec had no field context to attach.
-    #[cfg(feature = "error-context")]
-    #[inline]
-    pub fn at(&self) -> &str {
-        &self.at
-    }
-
-    /// The index into the buffer/string at which the error occurred. Always
-    /// `None`: no codec path records a position yet.
-    #[cfg(feature = "error-context")]
-    #[inline]
-    pub fn index(&self) -> &Option<usize> {
-        &self.index
-    }
-}
-
-/// The deserializer found an [`End`] tag that was unexpected.
+/// An error from encoding, decoding or converting NBT.
 ///
-/// [`End`]: crate::FieldType::End
-#[cfg(feature = "nbt")]
-#[derive(Error, Debug, Clone)]
-#[cfg_attr(feature = "error-context", error("unexpected end tag found at `{at}`"))]
-#[cfg_attr(not(feature = "error-context"), error("unexpected end tag found"))]
-pub struct UnexpectedEnd {
-    /// The name of the field being serialised/deserialised, or `"unknown"`
-    /// where the codec has no field context to attach (currently every site
-    /// but the document root).
-    #[cfg(feature = "error-context")]
-    pub(crate) at: String,
-    /// The index in the buffer/string where this error occurred. No codec path
-    /// tracks a position yet, so this is always `None`.
-    #[cfg(feature = "error-context")]
-    pub(crate) index: Option<usize>,
-}
-
-#[cfg(feature = "nbt")]
-impl UnexpectedEnd {
-    /// The struct field at which the error occurred, or `"unknown"` when the
-    /// codec had no field context to attach.
-    #[cfg(feature = "error-context")]
-    #[inline]
-    pub fn at(&self) -> &str {
-        &self.at
-    }
-
-    /// The index into the buffer/string at which the error occurred. Always
-    /// `None`: no codec path records a position yet.
-    #[cfg(feature = "error-context")]
-    #[inline]
-    pub fn index(&self) -> &Option<usize> {
-        &self.index
-    }
-}
-
-/// The attempted operation is unsupported.
-#[derive(Error, Debug, Clone)]
-#[cfg_attr(feature = "error-context", error("`{op}`, at field `{at}`"))]
-#[cfg_attr(not(feature = "error-context"), error("`{op}`"))]
-pub struct Unsupported {
-    /// Description of the error
-    pub(crate) op: &'static str,
-    /// The name of the field being serialised/deserialised, or `"unknown"`
-    /// where the codec has no field context to attach (currently every site
-    /// but the document root).
-    #[cfg(feature = "error-context")]
-    pub(crate) at: String,
-    /// The index in the buffer/string where this error occurred. No codec path
-    /// tracks a position yet, so this is always `None`.
-    #[cfg(feature = "error-context")]
-    pub(crate) index: Option<usize>,
-}
-
-impl Unsupported {
-    /// Returns the description of the unsupported operation.
-    #[inline]
-    pub fn operation(&self) -> &str {
-        self.op
-    }
-
-    /// The struct field at which the error occurred, or `"unknown"` when the
-    /// codec had no field context to attach.
-    #[cfg(feature = "error-context")]
-    #[inline]
-    pub fn at(&self) -> &str {
-        &self.at
-    }
-
-    /// The index into the buffer/string at which the error occurred. Always
-    /// `None`: no codec path records a position yet.
-    #[cfg(feature = "error-context")]
-    #[inline]
-    pub fn index(&self) -> &Option<usize> {
-        &self.index
-    }
-}
-
-/// The input unexpectedly ended.
-#[derive(Error, Debug, Clone)]
-#[cfg_attr(feature = "error-context", error("unexpected end of file at `{at}`"))]
-#[cfg_attr(not(feature = "error-context"), error("unexpected end of file"))]
-pub struct UnexpectedEof {
-    /// The name of the field being serialised/deserialised, or `"unknown"`
-    /// where the codec has no field context to attach (currently every site
-    /// but the document root).
-    #[cfg(feature = "error-context")]
-    pub(crate) at: String,
-    /// The index in the buffer/string where this error occurred. No codec path
-    /// tracks a position yet, so this is always `None`.
-    #[cfg(feature = "error-context")]
-    pub(crate) index: Option<usize>,
-}
-
-impl UnexpectedEof {
-    /// The struct field at which the error occurred, or `"unknown"` when the
-    /// codec had no field context to attach.
-    #[cfg(feature = "error-context")]
-    #[inline]
-    pub fn at(&self) -> &str {
-        &self.at
-    }
-
-    /// The index into the buffer/string at which the error occurred. Always
-    /// `None`: no codec path records a position yet.
-    #[cfg(feature = "error-context")]
-    #[inline]
-    pub fn index(&self) -> &Option<usize> {
-        &self.index
-    }
-}
-
-/// The document nested containers more deeply than [`MAX_DEPTH`] allows.
+/// The cause is available through [`kind`](Error::kind), and errors from decoding also
+/// record where in the input they occurred through [`offset`](Error::offset).
 ///
-/// [`MAX_DEPTH`]: crate::MAX_DEPTH
-#[derive(Error, Debug, Clone)]
-#[cfg_attr(
-    feature = "error-context",
-    error("maximum NBT nesting depth of {max} exceeded at `{at}`")
-)]
-#[cfg_attr(
-    not(feature = "error-context"),
-    error("maximum NBT nesting depth of {max} exceeded")
-)]
-pub struct MaxDepthExceeded {
-    /// The nesting depth limit that was hit.
-    pub(crate) max: usize,
-    /// The name of the field being serialised/deserialised, or `"unknown"`
-    /// where the codec has no field context to attach (currently every site
-    /// but the document root).
-    #[cfg(feature = "error-context")]
-    pub(crate) at: String,
-    /// The index in the buffer/string where this error occurred. No codec path
-    /// tracks a position yet, so this is always `None`.
-    #[cfg(feature = "error-context")]
-    pub(crate) index: Option<usize>,
-}
-
-impl MaxDepthExceeded {
-    /// The nesting depth limit that was hit.
-    #[inline]
-    pub fn max(&self) -> usize {
-        self.max
-    }
-
-    /// The struct field at which the error occurred, or `"unknown"` when the
-    /// codec had no field context to attach.
-    #[cfg(feature = "error-context")]
-    #[inline]
-    pub fn at(&self) -> &str {
-        &self.at
-    }
-
-    /// The index into the buffer/string at which the error occurred. Always
-    /// `None`: no codec path records a position yet.
-    #[cfg(feature = "error-context")]
-    #[inline]
-    pub fn index(&self) -> &Option<usize> {
-        &self.index
-    }
-}
-
-/// A varint length/integer prefix did not terminate within its maximum byte
-/// count (5 bytes for a 32-bit varint, 10 for a 64-bit one).
-#[cfg(feature = "nbt")]
-#[derive(Error, Debug, Clone)]
-#[cfg_attr(
-    feature = "error-context",
-    error("varint did not terminate after {max_bytes} bytes at `{at}`")
-)]
-#[cfg_attr(
-    not(feature = "error-context"),
-    error("varint did not terminate after {max_bytes} bytes")
-)]
-pub struct InvalidVarint {
-    /// The maximum number of bytes this varint was allowed to occupy.
-    pub(crate) max_bytes: usize,
-    /// The name of the field being serialised/deserialised, or `"unknown"`
-    /// where the codec has no field context to attach (currently every site
-    /// but the document root).
-    #[cfg(feature = "error-context")]
-    pub(crate) at: String,
-    /// The index in the buffer/string where this error occurred. No codec path
-    /// tracks a position yet, so this is always `None`.
-    #[cfg(feature = "error-context")]
-    pub(crate) index: Option<usize>,
-}
-
-#[cfg(feature = "nbt")]
-impl InvalidVarint {
-    /// The maximum number of bytes this varint was allowed to occupy.
-    #[inline]
-    pub fn max_bytes(&self) -> usize {
-        self.max_bytes
-    }
-
-    /// The struct field at which the error occurred, or `"unknown"` when the
-    /// codec had no field context to attach.
-    #[cfg(feature = "error-context")]
-    #[inline]
-    pub fn at(&self) -> &str {
-        &self.at
-    }
-
-    /// The index into the buffer/string at which the error occurred. Always
-    /// `None`: no codec path records a position yet.
-    #[cfg(feature = "error-context")]
-    #[inline]
-    pub fn index(&self) -> &Option<usize> {
-        &self.index
-    }
-}
-
-/// An NBT string (a `String` tag payload, a compound key or a root name) was
-/// longer than [`MAX_STRING_LEN`] bytes.
+/// ```
+/// # #[cfg(feature = "big-endian")]
+/// # {
+/// use nbt::{Encoding, ErrorKind, Tag, Value};
 ///
-/// [`MAX_STRING_LEN`]: crate::MAX_STRING_LEN
-#[cfg(feature = "nbt")]
-#[derive(Error, Debug, Clone)]
-#[cfg_attr(
-    feature = "error-context",
-    error("NBT string of {len} bytes exceeds the {max}-byte limit at `{at}`")
-)]
-#[cfg_attr(
-    not(feature = "error-context"),
-    error("NBT string of {len} bytes exceeds the {max}-byte limit")
-)]
-pub struct StringLengthExceeded {
-    /// The length that was rejected.
-    pub(crate) len: usize,
-    /// The maximum permitted length.
-    pub(crate) max: usize,
-    /// The name of the field being serialised/deserialised, or `"unknown"`
-    /// where the codec has no field context to attach (currently every site
-    /// but the document root).
-    #[cfg(feature = "error-context")]
-    pub(crate) at: String,
-    /// The index in the buffer/string where this error occurred. No codec path
-    /// tracks a position yet, so this is always `None`.
-    #[cfg(feature = "error-context")]
-    pub(crate) index: Option<usize>,
-}
-
-#[cfg(feature = "nbt")]
-impl StringLengthExceeded {
-    /// The length that was rejected.
-    #[inline]
-    pub fn len(&self) -> usize {
-        self.len
-    }
-
-    /// Returns `true` if the rejected length was zero (never the case in
-    /// practice; present only to satisfy the `len`/`is_empty` convention).
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.len == 0
-    }
-
-    /// The maximum permitted length.
-    #[inline]
-    pub fn max(&self) -> usize {
-        self.max
-    }
-
-    /// The struct field at which the error occurred, or `"unknown"` when the
-    /// codec had no field context to attach.
-    #[cfg(feature = "error-context")]
-    #[inline]
-    pub fn at(&self) -> &str {
-        &self.at
-    }
-
-    /// The index into the buffer/string at which the error occurred. Always
-    /// `None`: no codec path records a position yet.
-    #[cfg(feature = "error-context")]
-    #[inline]
-    pub fn index(&self) -> &Option<usize> {
-        &self.index
-    }
-}
-
-/// A compound key was found that the target struct has no field for.
+/// let err = nbt::from_slice::<Value>(&[0x0d, 0, 0], Encoding::BigEndian).unwrap_err();
+/// assert!(matches!(err.kind(), ErrorKind::InvalidTag { found: 0x0d, .. }));
+/// assert_eq!(err.offset(), Some(0));
 ///
-/// Unknown keys are rejected by default so that schema drift cannot silently
-/// discard data. Opt a struct out with `#[facet(nbt::allow_unknown_fields)]`.
-///
-/// Raised by every codec — the binary one (`nbt`), the textual one (`snbt`) and
-/// [`from_value`](crate::from_value) — so it is always available.
-#[derive(Error, Debug, Clone)]
-#[error(
-    "unknown field `{field}` while deserializing `{container}` (add `#[facet(nbt::allow_unknown_fields)]` to skip unknown keys)"
-)]
-pub struct UnknownField {
-    /// The compound key that did not match any field.
-    pub(crate) field: String,
-    /// The name of the struct being deserialised into.
-    pub(crate) container: &'static str,
+/// let bytes = nbt::to_vec(&Value::Int(1), Encoding::BigEndian)?;
+/// let err = nbt::from_slice::<nbt::Compound>(&bytes, Encoding::BigEndian).unwrap_err();
+/// assert!(matches!(
+///     err.kind(),
+///     ErrorKind::UnexpectedType { expected: Tag::Compound, found: Tag::Int, .. }
+/// ));
+/// assert_eq!(err.to_string(), "expected compound, found int at offset 3");
+/// # }
+/// # Ok::<(), nbt::Error>(())
+/// ```
+pub struct Error(Box<Inner>);
+
+struct Inner {
+    kind: ErrorKind,
+    offset: Option<u64>,
 }
 
-impl UnknownField {
-    /// The compound key that did not match any field.
-    #[inline]
-    pub fn field(&self) -> &str {
-        &self.field
+impl Error {
+    pub(crate) fn new(kind: ErrorKind) -> Self {
+        Error(Box::new(Inner { kind, offset: None }))
     }
 
-    /// The name of the struct being deserialised into.
-    #[inline]
-    pub fn container(&self) -> &'static str {
-        self.container
-    }
-}
-
-/// An enum was used with nbt without declaring how its variants are written.
-///
-/// Every enum nbt encodes or decodes must carry the container attribute
-/// `#[facet(nbt::variant_as(<mode>))]`, where `<mode>` is one of `u8`, `i8`,
-/// `u16`, `i16`, `u32`, `i32`, `u64`, `i64` or `str`. There is no default: the
-/// wire form of an enum is part of a document's schema, so nbt will not guess
-/// one. See [`variant_as`](crate::Attr::VariantAs) for the full description.
-///
-/// Raised by every codec — the binary one (`nbt`), the textual one (`snbt`) and
-/// [`to_value`](crate::to_value)/[`from_value`](crate::from_value) — the first
-/// time it inspects the enum's shape, so it is always available.
-#[derive(Error, Debug, Clone)]
-#[error(
-    "enum `{container}` has no `#[facet(nbt::variant_as(...))]` attribute; add one naming the wire form of its variants (`u8`, `i8`, `u16`, `i16`, `u32`, `i32`, `u64`, `i64` or `str`)"
-)]
-pub struct MissingVariantAs {
-    /// The name of the enum that is missing the attribute.
-    pub(crate) container: &'static str,
-}
-
-impl MissingVariantAs {
-    /// The name of the enum that is missing the attribute.
-    #[inline]
-    pub fn container(&self) -> &'static str {
-        self.container
-    }
-}
-
-/// A variant's discriminant does not fit the width its enum declared with
-/// `#[facet(nbt::variant_as(<mode>))]`.
-///
-/// Truncating it would write a number that decodes as a *different* variant (or
-/// as none at all), so the value is refused instead. Either widen the mode or
-/// renumber the variant.
-#[derive(Error, Debug, Clone)]
-#[error(
-    "discriminant {discriminant} of variant `{container}::{variant}` does not fit `#[facet(nbt::variant_as({mode}))]`"
-)]
-pub struct DiscriminantOutOfRange {
-    /// The name of the enum the variant belongs to.
-    pub(crate) container: &'static str,
-    /// The name of the variant whose discriminant was out of range.
-    pub(crate) variant: &'static str,
-    /// The discriminant that did not fit.
-    pub(crate) discriminant: i64,
-    /// The declared mode, spelled as it is written in the attribute.
-    pub(crate) mode: &'static str,
-}
-
-impl DiscriminantOutOfRange {
-    /// The name of the enum the variant belongs to.
-    #[inline]
-    pub fn container(&self) -> &'static str {
-        self.container
+    #[must_use]
+    pub fn kind(&self) -> &ErrorKind {
+        &self.0.kind
     }
 
-    /// The name of the variant whose discriminant was out of range.
-    #[inline]
-    pub fn variant(&self) -> &'static str {
-        self.variant
+    #[must_use]
+    pub fn into_kind(self) -> ErrorKind {
+        self.0.kind
     }
 
-    /// The discriminant that did not fit.
-    #[inline]
-    pub fn discriminant(&self) -> i64 {
-        self.discriminant
+    /// Returns the byte offset into the binary input or SNBT text where the error was
+    /// detected, or `None` for errors not tied to the input, such as encoding errors.
+    #[must_use]
+    pub fn offset(&self) -> Option<u64> {
+        self.0.offset
     }
 
-    /// The declared mode (`"u8"`, `"i16"`, …), spelled as it is written in the
-    /// attribute.
-    #[inline]
-    pub fn mode(&self) -> &'static str {
-        self.mode
-    }
-}
-
-/// `#[facet(nbt::lenient_width(...))]` was written somewhere it has no meaning.
-///
-/// The attribute widens a *scalar* on decode, so it is only legal on a field
-/// whose leaf type is one of the six NBT scalars (`i8`, `i16`, `i32`, `i64`,
-/// `f32`, `f64`), possibly behind an `Option`, a `Vec` or an array — or on an
-/// enum with an integer `#[facet(nbt::variant_as(...))]` mode. A struct-typed
-/// field, a `Vec<Struct>`, a `bool`, a `String`, a [`Value`](crate::Value) or a
-/// `variant_as(str)` enum has nothing to widen, so the attribute is reported
-/// rather than quietly ignored.
-///
-/// The check runs the first time the field (or enum) is decoded, not at derive
-/// time: the attribute grammar sees only the attribute's own tokens, never the
-/// type of the item it was written on.
-#[derive(Error, Debug, Clone)]
-#[error(
-    "`{container}::{field}` declares `#[facet(nbt::lenient_width(...))]`, which only applies to `i8`, `i16`, `i32`, `i64`, `f32` or `f64` (optionally inside an `Option`, `Vec` or array), or to an enum with an integer `variant_as` mode: {reason}"
-)]
-pub struct InvalidLenientWidth {
-    /// The name of the struct or enum carrying the offending declaration.
-    pub(crate) container: &'static str,
-    /// The field the attribute was written on, or `"<container>"` when it was
-    /// written on an enum itself.
-    pub(crate) field: &'static str,
-    /// Why this placement is not legal.
-    pub(crate) reason: &'static str,
-}
-
-impl InvalidLenientWidth {
-    /// The name of the struct or enum carrying the offending declaration.
-    #[inline]
-    pub fn container(&self) -> &'static str {
-        self.container
+    #[cfg(any(binary, feature = "snbt"))]
+    pub(crate) fn or_offset(mut self, offset: u64) -> Self {
+        self.0.offset.get_or_insert(offset);
+        self
     }
 
-    /// The field the attribute was written on, or `"<container>"` when it was
-    /// written on an enum itself.
-    #[inline]
-    pub fn field(&self) -> &'static str {
-        self.field
-    }
-
-    /// Why this placement is not legal.
-    #[inline]
-    pub fn reason(&self) -> &'static str {
-        self.reason
-    }
-}
-
-/// A value arrived in a tag that `#[facet(nbt::lenient_width(...))]` allows,
-/// but does not survive the conversion to the declared type.
-///
-/// Distinct from [`UnexpectedType`] on purpose: there, the tag itself was never
-/// allowed; here the schema *did* accept the tag, and it is this particular
-/// value that cannot be represented — an `Int` of 300 read into an `i8`, a
-/// `Long` too large for an `f32` to hold exactly, a `Float` of 0.5 read into an
-/// integer. nbt refuses to truncate, wrap or round, so the value is reported
-/// instead.
-#[derive(Error, Debug, Clone)]
-#[error(
-    "value {value} arrived as {from}, which `#[facet(nbt::lenient_width(...))]` accepts, but it is not exactly representable as `{target}`"
-)]
-pub struct LenientWidthOutOfRange {
-    /// The wire value that could not be converted, as it was rendered.
-    pub(crate) value: String,
-    /// The tag the value arrived in.
-    pub(crate) from: FieldType,
-    /// The Rust type it had to be converted to (`"i8"`, `"f32"`, …).
-    pub(crate) target: &'static str,
-}
-
-impl LenientWidthOutOfRange {
-    /// The wire value that could not be converted, as it was rendered.
-    #[inline]
-    pub fn value(&self) -> &str {
-        &self.value
-    }
-
-    /// The tag the value arrived in.
-    #[inline]
-    pub fn from(&self) -> FieldType {
-        self.from
-    }
-
-    /// The Rust type it had to be converted to (`"i8"`, `"f32"`, …).
-    #[inline]
-    pub fn target(&self) -> &'static str {
-        self.target
-    }
-}
-
-/// An unexpected symbol was encountered by the deserializer.
-#[cfg(feature = "snbt")]
-#[derive(Error, Debug, Clone)]
-#[cfg_attr(
-    feature = "error-context",
-    error("encountered unexpected symbol '{found}', at `{at}`")
-)]
-#[cfg_attr(
-    not(feature = "error-context"),
-    error("encountered unexpected symbol '{found}'")
-)]
-pub struct UnexpectedSymbol {
-    /// The symbol that was found.
-    pub(crate) found: char,
-    /// The symbol that the deserialiser expected, or `None` if it had no specific expectations.
-    pub(crate) expected: Option<char>,
-    /// The name of the field being serialised/deserialised, or `"unknown"`
-    /// where the codec has no field context to attach (currently every site
-    /// but the document root).
-    #[cfg(feature = "error-context")]
-    pub(crate) at: String,
-    /// The index in the buffer/string where this error occurred. No codec path
-    /// tracks a position yet, so this is always `None`.
-    #[cfg(feature = "error-context")]
-    pub(crate) index: Option<usize>,
-}
-
-#[cfg(feature = "snbt")]
-impl UnexpectedSymbol {
-    /// The symbol that the deserializer found.
-    #[inline]
-    pub fn found(&self) -> char {
-        self.found
-    }
-
-    /// The symbol that the deserializer expected, or `None` if it had no specific expectations.
-    #[inline]
-    pub fn expected(&self) -> Option<char> {
-        self.expected
-    }
-
-    /// The struct field at which the error occurred, or `"unknown"` when the
-    /// codec had no field context to attach.
-    #[cfg(feature = "error-context")]
-    #[inline]
-    pub fn at(&self) -> &str {
-        &self.at
-    }
-
-    /// The index into the buffer/string at which the error occurred. Always
-    /// `None`: no codec path records a position yet.
-    #[cfg(feature = "error-context")]
-    #[inline]
-    pub fn index(&self) -> &Option<usize> {
-        &self.index
-    }
-}
-
-#[cfg(feature = "snbt")]
-#[derive(Error, Debug, Clone)]
-#[cfg_attr(
-    feature = "error-context",
-    error("failed to parse int: \"{error}\" at `{at}`")
-)]
-#[cfg_attr(
-    not(feature = "error-context"),
-    error("failed to parse int: \"{error}\"")
-)]
-pub struct ParseIntError {
-    /// The parsing error itself.
-    pub(crate) error: std::num::ParseIntError,
-    /// The name of the field being serialised/deserialised, or `"unknown"`
-    /// where the codec has no field context to attach (currently every site
-    /// but the document root).
-    #[cfg(feature = "error-context")]
-    pub(crate) at: String,
-    /// The index in the buffer/string where this error occurred. No codec path
-    /// tracks a position yet, so this is always `None`.
-    #[cfg(feature = "error-context")]
-    pub(crate) index: Option<usize>,
-}
-
-#[cfg(feature = "snbt")]
-impl ParseIntError {
-    /// Returns the actual parsing error.
-    #[inline]
-    pub fn error(&self) -> &std::num::ParseIntError {
-        &self.error
-    }
-
-    /// The struct field at which the error occurred, or `"unknown"` when the
-    /// codec had no field context to attach.
-    #[cfg(feature = "error-context")]
-    #[inline]
-    pub fn at(&self) -> &str {
-        &self.at
-    }
-
-    /// The index into the buffer/string at which the error occurred. Always
-    /// `None`: no codec path records a position yet.
-    #[cfg(feature = "error-context")]
-    #[inline]
-    pub fn index(&self) -> &Option<usize> {
-        &self.index
-    }
-}
-
-#[cfg(feature = "snbt")]
-#[derive(Error, Debug, Clone)]
-#[cfg_attr(
-    feature = "error-context",
-    error("failed to parse float: \"{error}\" at `{at}`")
-)]
-#[cfg_attr(
-    not(feature = "error-context"),
-    error("failed to parse float: \"{error}\"")
-)]
-pub struct ParseFloatError {
-    /// The parsing error itself.
-    pub(crate) error: std::num::ParseFloatError,
-    /// The name of the field being serialised/deserialised, or `"unknown"`
-    /// where the codec has no field context to attach (currently every site
-    /// but the document root).
-    #[cfg(feature = "error-context")]
-    pub(crate) at: String,
-    /// The index in the buffer/string where this error occurred. No codec path
-    /// tracks a position yet, so this is always `None`.
-    #[cfg(feature = "error-context")]
-    pub(crate) index: Option<usize>,
-}
-
-#[cfg(feature = "snbt")]
-impl ParseFloatError {
-    /// Returns the actual parsing error.
-    #[inline]
-    pub fn error(&self) -> &std::num::ParseFloatError {
-        &self.error
-    }
-
-    /// The struct field at which the error occurred, or `"unknown"` when the
-    /// codec had no field context to attach.
-    #[cfg(feature = "error-context")]
-    #[inline]
-    pub fn at(&self) -> &str {
-        &self.at
-    }
-
-    /// The index into the buffer/string at which the error occurred. Always
-    /// `None`: no codec path records a position yet.
-    #[cfg(feature = "error-context")]
-    #[inline]
-    pub fn index(&self) -> &Option<usize> {
-        &self.index
-    }
-}
-
-/// Errors that can occur while serializing or deserializing NBT data.
-#[derive(Error, Debug, Clone)]
-pub enum Error {
-    /// The encountered NBT tag type is invalid.
-    #[cfg(feature = "nbt")]
-    #[error(transparent)]
-    TypeOutOfRange(TypeOutOfRange),
-    /// Found a type different from the type that was expected.
-    #[error(transparent)]
-    UnexpectedType(UnexpectedType),
-    #[cfg(feature = "nbt")]
-    #[error(transparent)]
-    UnexpectedEnd(UnexpectedEnd),
-    /// The requested operation is not supported.
-    #[error(transparent)]
-    Unsupported(Unsupported),
-    #[error("{0}")]
-    Other(String),
-    /// A would-be NBT `List` held elements of more than one tag type.
-    ///
-    /// The wire format stores a single element-type byte for the whole list, so
-    /// a list that mixes tags has no encoding at all: every element after the
-    /// first differing one would be decoded against the declared element type.
-    /// A [`ValueList`](crate::ValueList) cannot be in that state, which is why
-    /// this is raised at the boundaries where one is *built* or where a
-    /// `Vec<Value>` stands in for one:
-    ///
-    /// * [`ValueList::try_from`](crate::ValueList) and
-    ///   [`ValueList::push`](crate::ValueList::push),
-    /// * the SNBT parser, on a `[1b,"x"]`-style literal (vanilla Minecraft
-    ///   rejects those too),
-    /// * all three serializers, for a `Vec<Value>` field whose elements
-    ///   disagree.
-    #[error("heterogeneous NBT list: every element must be {expected}, found {found}")]
-    HeterogeneousList {
-        /// The tag of the first (reference) element.
-        expected: FieldType,
-        /// The first element tag that differed.
-        found: FieldType,
-    },
-    #[error(transparent)]
-    UnexpectedEof(UnexpectedEof),
-    /// The document nested containers deeper than [`MAX_DEPTH`](crate::MAX_DEPTH).
-    ///
-    /// Raised by every codec — the binary one (`nbt`), the textual one (`snbt`)
-    /// and the [`Value`](crate::Value) conversion — on read and on write.
-    #[error(transparent)]
-    MaxDepthExceeded(MaxDepthExceeded),
-    /// A varint did not terminate within its permitted byte count.
-    #[cfg(feature = "nbt")]
-    #[error(transparent)]
-    InvalidVarint(InvalidVarint),
-    /// An NBT string exceeded [`MAX_STRING_LEN`](crate::MAX_STRING_LEN) bytes.
-    #[cfg(feature = "nbt")]
-    #[error(transparent)]
-    StringLengthExceeded(StringLengthExceeded),
-    /// The input ran past [`DecodeOptions::max_bytes`](crate::DecodeOptions::max_bytes).
-    #[cfg(feature = "nbt")]
-    #[error("NBT input exceeds the {max}-byte decode limit")]
-    InputSizeExceeded {
-        /// The byte limit that was hit.
-        max: usize,
-    },
-    /// The document held more values than [`DecodeOptions::max_nodes`](crate::DecodeOptions::max_nodes).
-    #[cfg(feature = "nbt")]
-    #[error("NBT document exceeds the {max}-value decode limit")]
-    NodeCountExceeded {
-        /// The value limit that was hit.
-        max: usize,
-    },
-    /// A compound key had no matching struct field.
-    ///
-    /// Raised by every codec (binary, SNBT and [`from_value`](crate::from_value)).
-    #[error(transparent)]
-    UnknownField(UnknownField),
-    /// An enum did not declare `#[facet(nbt::variant_as(...))]`.
-    ///
-    /// Raised by every codec (binary, SNBT and the [`Value`](crate::Value)
-    /// conversion), on read and on write.
-    #[error(transparent)]
-    MissingVariantAs(MissingVariantAs),
-    /// A variant's discriminant did not fit the declared `variant_as` width.
-    #[error(transparent)]
-    DiscriminantOutOfRange(DiscriminantOutOfRange),
-    /// `#[facet(nbt::lenient_width(...))]` was written on something it cannot
-    /// widen. Raised by every decoder (binary, SNBT and
-    /// [`from_value`](crate::from_value)) the first time that item is decoded.
-    #[error(transparent)]
-    InvalidLenientWidth(InvalidLenientWidth),
-    /// A value arrived in a tag `#[facet(nbt::lenient_width(...))]` allows, but
-    /// is not exactly representable as the declared type.
-    #[error(transparent)]
-    LenientWidthOutOfRange(LenientWidthOutOfRange),
-    #[cfg(feature = "snbt")]
-    #[error(transparent)]
-    UnexpectedSymbol(UnexpectedSymbol),
-    #[cfg(feature = "snbt")]
-    #[error(transparent)]
-    ParseIntError(ParseIntError),
-    #[cfg(feature = "snbt")]
-    #[error(transparent)]
-    ParseFloatError(ParseFloatError),
-}
-
-impl From<std::string::FromUtf8Error> for Error {
-    fn from(value: std::string::FromUtf8Error) -> Error {
-        Error::Other(value.to_string())
-    }
-}
-
-impl From<std::io::Error> for Error {
-    fn from(value: std::io::Error) -> Error {
-        #[cfg(feature = "nbt")]
-        if let Some(exhausted) = value
-            .get_ref()
-            .and_then(|e| e.downcast_ref::<crate::binary::source::InputExhausted>())
+    #[cfg(feature = "serde")]
+    pub(crate) fn in_container(mut self, name: &'static str) -> Self {
+        if let ErrorKind::MissingField { container, .. }
+        | ErrorKind::UnknownField { container, .. }
+        | ErrorKind::UnknownVariant { container, .. } = &mut self.0.kind
+            && container.is_none()
+            && !name.is_empty()
         {
-            return Error::InputSizeExceeded { max: exhausted.0 };
+            *container = Some(name);
         }
-        if value.kind() == std::io::ErrorKind::UnexpectedEof {
-            // TODO: How should I retrieve the current field name?
-            Error::UnexpectedEof(UnexpectedEof {
-                #[cfg(feature = "error-context")]
-                at: "unknown".to_string(),
-                #[cfg(feature = "error-context")]
-                index: None,
-            })
-        } else {
-            Error::Other(value.to_string())
+        self
+    }
+}
+
+impl From<ErrorKind> for Error {
+    fn from(kind: ErrorKind) -> Self {
+        Error::new(kind)
+    }
+}
+
+impl From<io::Error> for Error {
+    fn from(error: io::Error) -> Self {
+        if error.kind() == io::ErrorKind::UnexpectedEof {
+            return Error::new(ErrorKind::UnexpectedEof);
         }
+        Error::new(ErrorKind::Io(error))
+    }
+}
+
+impl fmt::Debug for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Error")
+            .field("kind", &self.0.kind)
+            .field("offset", &self.0.offset)
+            .finish()
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0.kind, f)?;
+        if let Some(offset) = self.0.offset {
+            write!(f, " at offset {offset}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.0.kind.source()
+    }
+}
+
+/// The kind of an [`Error`].
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum ErrorKind {
+    /// The underlying reader or writer failed.
+    Io(io::Error),
+    /// The input ended in the middle of a value.
+    UnexpectedEof,
+    /// Data remained after a complete document.
+    TrailingData,
+    /// A tag byte was not one of the thirteen NBT tags.
+    #[non_exhaustive]
+    InvalidTag {
+        /// The byte that was read.
+        found: u8,
+    },
+    /// A `TAG_End` appeared where a value was required.
+    UnexpectedEndTag,
+    /// A varint was longer than its maximum length or overflowed its type.
+    #[non_exhaustive]
+    InvalidVarint {
+        /// The maximum length in bytes.
+        max_len: usize,
+    },
+    /// A string was longer than its length prefix can express.
+    #[non_exhaustive]
+    StringTooLong {
+        /// The string's length in bytes.
+        len: usize,
+        /// The largest permitted length.
+        max: usize,
+    },
+    /// A string decoded into a `String` was not valid UTF-8.
+    ///
+    /// Strings that may hold arbitrary bytes can be decoded into a
+    /// [`BString`](crate::BString) instead.
+    InvalidUtf8(std::str::Utf8Error),
+    /// The input exceeded [`DecodeOptions::max_bytes`](crate::DecodeOptions::max_bytes).
+    #[non_exhaustive]
+    MaxBytesExceeded {
+        /// The limit.
+        max: usize,
+    },
+    /// The decoded value would exceed
+    /// [`DecodeOptions::max_memory`](crate::DecodeOptions::max_memory).
+    #[non_exhaustive]
+    MaxMemoryExceeded {
+        /// The limit in bytes.
+        max: usize,
+    },
+    /// A list or array length prefix was negative.
+    #[non_exhaustive]
+    NegativeLength {
+        /// The length that was read.
+        len: i32,
+    },
+    /// A list or array was longer than its length prefix can express.
+    #[non_exhaustive]
+    ListTooLong {
+        /// The number of elements.
+        len: usize,
+        /// The largest permitted length.
+        max: usize,
+    },
+    /// A list or array did not match the length of the fixed-size array it was decoded into.
+    #[non_exhaustive]
+    LengthMismatch {
+        /// The array's length.
+        expected: usize,
+        /// The length that was found.
+        found: usize,
+    },
+    /// Containers were nested deeper than the depth limit.
+    #[non_exhaustive]
+    MaxDepthExceeded {
+        /// The limit.
+        max: usize,
+    },
+    /// A value's tag did not match the one required by the target type.
+    #[non_exhaustive]
+    UnexpectedType {
+        /// The tag the target type requires.
+        expected: Tag,
+        /// The tag that was found.
+        found: Tag,
+    },
+    /// A list would have held elements with different tags.
+    #[non_exhaustive]
+    HeterogeneousList {
+        /// The list's element tag.
+        expected: Tag,
+        /// The first element tag that did not match.
+        found: Tag,
+    },
+    /// A required struct field was missing.
+    #[non_exhaustive]
+    MissingField {
+        /// The field's name.
+        field: &'static str,
+        /// The struct's name, if known.
+        container: Option<&'static str>,
+    },
+    /// A compound key did not match any field of a struct marked with
+    /// `#[facet(deny_unknown_fields)]` or `#[serde(deny_unknown_fields)]`.
+    #[non_exhaustive]
+    UnknownField {
+        /// The key, lossily decoded as UTF-8.
+        field: String,
+        /// The struct's name, if known.
+        container: Option<&'static str>,
+    },
+    /// A compound key appeared more than once.
+    ///
+    /// This happens when the input repeats a key, unless
+    /// [`DecodeOptions::with_allow_duplicate_keys`](crate::DecodeOptions::with_allow_duplicate_keys)
+    /// is set, when a compound contains both a field's name and its alias, or when a
+    /// flattened field would write a key that another field also writes.
+    #[non_exhaustive]
+    DuplicateKey {
+        /// The key, lossily decoded as UTF-8.
+        key: String,
+    },
+    /// A Rust type has no NBT representation.
+    #[non_exhaustive]
+    Unsupported {
+        /// The type's name.
+        type_name: &'static str,
+        /// Why it is not supported.
+        reason: &'static str,
+    },
+    /// A name or discriminant did not match any variant of the target enum.
+    #[non_exhaustive]
+    UnknownVariant {
+        /// The name or discriminant, as text.
+        variant: String,
+        /// The enum's name, if known.
+        container: Option<&'static str>,
+    },
+    /// An enum is missing the required `#[facet(nbt::variant_as(...))]` attribute.
+    ///
+    /// Only returned by the typed functions in `nbt::facet`.
+    #[non_exhaustive]
+    MissingVariantAs {
+        /// The enum's name.
+        container: &'static str,
+    },
+    /// A variant's discriminant does not fit in the width set by `nbt::variant_as`.
+    ///
+    /// Only returned by the typed functions in `nbt::facet`.
+    #[non_exhaustive]
+    DiscriminantOutOfRange {
+        /// The enum's name.
+        container: &'static str,
+        /// The variant's name.
+        variant: &'static str,
+        /// The discriminant.
+        discriminant: i64,
+        /// The declared mode, such as `"u8"`.
+        mode: &'static str,
+    },
+    /// An `nbt::` attribute was malformed or used somewhere it has no effect.
+    ///
+    /// Only returned by the typed functions in `nbt::facet`.
+    #[non_exhaustive]
+    InvalidAttribute {
+        /// The struct or enum carrying the attribute.
+        container: &'static str,
+        /// The field carrying the attribute, if it was on a field.
+        field: Option<&'static str>,
+        /// The attribute's name, such as `"lenient_width"`.
+        attribute: &'static str,
+        /// What is wrong with it.
+        reason: &'static str,
+    },
+    /// A value with a tag allowed by `nbt::lenient_width` did not fit in the target type.
+    ///
+    /// Only returned by the typed functions in `nbt::facet`.
+    #[non_exhaustive]
+    LenientWidthOutOfRange {
+        /// The value as text.
+        value: String,
+        /// The value's tag.
+        from: Tag,
+        /// The target type, such as `"i8"`.
+        target: &'static str,
+    },
+    /// Reflection failed while building or inspecting a value, such as when a required field
+    /// is missing.
+    ///
+    /// Only returned by the typed functions in `nbt::facet`.
+    Reflect(String),
+    /// A custom error from a `Serialize` or `Deserialize` implementation, such as the
+    /// `invalid type` error from a derived one.
+    ///
+    /// Only returned by the functions in `nbt::serde`.
+    Custom(String),
+    /// SNBT text contained an unexpected character.
+    #[non_exhaustive]
+    UnexpectedChar {
+        /// The character found.
+        found: char,
+        /// What was expected instead, such as ``"`,` or `}`"``.
+        expected: &'static str,
+    },
+    /// An SNBT number literal was malformed or out of range.
+    #[non_exhaustive]
+    InvalidNumber {
+        /// The literal.
+        literal: String,
+        /// What is wrong with it, such as `"out of range"`.
+        reason: &'static str,
+    },
+    /// An SNBT string contained an unknown or malformed escape sequence.
+    #[non_exhaustive]
+    InvalidEscape {
+        /// The escape sequence, backslash included.
+        escape: String,
+    },
+    /// An SNBT operation such as `bool(..)` or `uuid(..)` was unknown or used incorrectly.
+    #[non_exhaustive]
+    InvalidOperation {
+        /// The operation's name.
+        name: String,
+        /// What is wrong with it.
+        reason: &'static str,
+    },
+    /// SNBT text contained an empty compound key such as `""`, which vanilla rejects.
+    EmptyKey,
+    /// A value cannot be written as SNBT that vanilla reads back correctly, such as a NaN or
+    /// infinite float, an empty compound key, or a string that is not valid UTF-8.
+    #[non_exhaustive]
+    NotSnbt {
+        /// What cannot be written, such as `"a float is not finite"`.
+        reason: &'static str,
+    },
+}
+
+impl fmt::Display for ErrorKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ErrorKind::Io(_) => f.write_str("i/o error"),
+            ErrorKind::UnexpectedEof => f.write_str("unexpected end of input"),
+            ErrorKind::TrailingData => f.write_str("trailing data after the document"),
+            ErrorKind::InvalidTag { found } => write!(f, "invalid tag {found:#04x}"),
+            ErrorKind::UnexpectedEndTag => f.write_str("unexpected end tag"),
+            ErrorKind::InvalidVarint { max_len } => {
+                write!(f, "invalid varint of at most {max_len} bytes")
+            }
+            ErrorKind::StringTooLong { len, max } => {
+                write!(f, "string of {len} bytes exceeds the {max}-byte limit")
+            }
+            ErrorKind::InvalidUtf8(_) => f.write_str("invalid utf-8 in string"),
+            ErrorKind::MaxBytesExceeded { max } => {
+                write!(f, "input exceeds the {max}-byte limit")
+            }
+            ErrorKind::MaxMemoryExceeded { max } => {
+                write!(f, "decoded value exceeds the {max}-byte memory limit")
+            }
+            ErrorKind::NegativeLength { len } => write!(f, "negative length {len}"),
+            ErrorKind::ListTooLong { len, max } => {
+                write!(f, "list of {len} elements exceeds the {max}-element limit")
+            }
+            ErrorKind::LengthMismatch { expected, found } => {
+                write!(f, "expected {expected} elements, found {found}")
+            }
+            ErrorKind::MaxDepthExceeded { max } => {
+                write!(f, "nesting exceeds the depth limit of {max}")
+            }
+            ErrorKind::UnexpectedType { expected, found } => {
+                write!(f, "expected {expected}, found {found}")
+            }
+            ErrorKind::HeterogeneousList { expected, found } => {
+                write!(f, "list of {expected} cannot hold {found}")
+            }
+            ErrorKind::MissingField { field, container } => {
+                write!(f, "missing field `{field}`")?;
+                write_container(f, " in", *container)
+            }
+            ErrorKind::UnknownVariant { variant, container } => {
+                write!(f, "unknown variant `{variant}`")?;
+                write_container(f, " of", *container)
+            }
+            ErrorKind::UnknownField { field, container } => {
+                write!(f, "unknown field `{field}`")?;
+                write_container(f, " in", *container)
+            }
+            ErrorKind::DuplicateKey { key } => write!(f, "duplicate key `{key}`"),
+            ErrorKind::Unsupported { type_name, reason } => {
+                write!(f, "unsupported type `{type_name}`: {reason}")
+            }
+            ErrorKind::MissingVariantAs { container } => {
+                write!(f, "enum `{container}` has no `nbt::variant_as` attribute")
+            }
+            ErrorKind::DiscriminantOutOfRange {
+                container,
+                variant,
+                discriminant,
+                mode,
+            } => write!(
+                f,
+                "discriminant {discriminant} of `{container}::{variant}` does not fit `{mode}`"
+            ),
+            ErrorKind::InvalidAttribute {
+                container,
+                field,
+                attribute,
+                reason,
+            } => {
+                write!(f, "invalid `nbt::{attribute}` on `{container}")?;
+                if let Some(field) = field {
+                    write!(f, "::{field}")?;
+                }
+                write!(f, "`: {reason}")
+            }
+            ErrorKind::LenientWidthOutOfRange {
+                value,
+                from,
+                target,
+            } => write!(f, "{from} {value} does not fit `{target}`"),
+            ErrorKind::Reflect(message) | ErrorKind::Custom(message) => f.write_str(message),
+            ErrorKind::UnexpectedChar { found, expected } => {
+                write!(f, "unexpected {found:?}, expected {expected}")
+            }
+            ErrorKind::InvalidNumber { literal, reason } => {
+                write!(f, "invalid number `{literal}`: {reason}")
+            }
+            ErrorKind::InvalidEscape { escape } => write!(f, "invalid escape sequence `{escape}`"),
+            ErrorKind::InvalidOperation { name, reason } => {
+                write!(f, "invalid operation `{name}`: {reason}")
+            }
+            ErrorKind::EmptyKey => f.write_str("empty compound key"),
+            ErrorKind::NotSnbt { reason } => write!(f, "cannot be written as SNBT: {reason}"),
+        }
+    }
+}
+
+fn write_container(
+    f: &mut fmt::Formatter<'_>,
+    preposition: &str,
+    container: Option<&str>,
+) -> fmt::Result {
+    match container {
+        Some(container) => write!(f, "{preposition} `{container}`"),
+        None => Ok(()),
+    }
+}
+
+impl std::error::Error for ErrorKind {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            ErrorKind::Io(e) => Some(e),
+            ErrorKind::InvalidUtf8(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+pub(crate) fn unexpected_type(expected: Tag, found: Tag) -> Error {
+    Error::new(ErrorKind::UnexpectedType { expected, found })
+}
+
+pub(crate) fn unexpected_end() -> Error {
+    Error::new(ErrorKind::UnexpectedEndTag)
+}
+
+#[cfg(any(binary, feature = "snbt", feature = "serde", feature = "facet"))]
+pub(crate) fn duplicate_key(key: &[u8]) -> Error {
+    Error::new(ErrorKind::DuplicateKey {
+        key: bstr::BStr::new(key).to_string(),
+    })
+}
+
+#[cfg(any(binary, feature = "snbt", feature = "serde", feature = "facet"))]
+pub(crate) fn max_depth_exceeded(max: usize) -> Error {
+    Error::new(ErrorKind::MaxDepthExceeded { max })
+}
+
+#[cfg(feature = "serde")]
+impl serde::ser::Error for Error {
+    fn custom<T: fmt::Display>(msg: T) -> Self {
+        Error::new(ErrorKind::Custom(msg.to_string()))
+    }
+}
+
+#[cfg(feature = "serde")]
+impl serde::de::Error for Error {
+    fn custom<T: fmt::Display>(msg: T) -> Self {
+        Error::new(ErrorKind::Custom(msg.to_string()))
+    }
+
+    fn unknown_variant(variant: &str, _expected: &'static [&'static str]) -> Self {
+        Error::new(ErrorKind::UnknownVariant {
+            variant: variant.to_owned(),
+            container: None,
+        })
+    }
+
+    fn unknown_field(field: &str, _expected: &'static [&'static str]) -> Self {
+        Error::new(ErrorKind::UnknownField {
+            field: field.to_owned(),
+            container: None,
+        })
+    }
+
+    fn missing_field(field: &'static str) -> Self {
+        Error::new(ErrorKind::MissingField {
+            field,
+            container: None,
+        })
+    }
+
+    fn duplicate_field(field: &'static str) -> Self {
+        Error::new(ErrorKind::DuplicateKey {
+            key: field.to_owned(),
+        })
     }
 }

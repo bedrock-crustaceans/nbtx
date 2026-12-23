@@ -1,774 +1,1320 @@
-//! Low-level, endianness-aware read/write primitives shared by the NBT
-//! serializer and deserializer, plus the byte-exact codec for the dynamic
-//! [`Value`] type.
-//!
-//! All length/integer encodings match the three NBT variants byte-for-byte:
-//! * [`Variant::BigEndian`] — fixed-width big-endian integers.
-//! * [`Variant::LittleEndian`] — fixed-width little-endian integers.
-//! * [`Variant::VarintEndian`] — little-endian shorts/floats, but varints for
-//!   ints, longs and every length prefix.
-
+use std::borrow::Cow;
 use std::io::Read;
+use std::slice;
 
-use crate::value::Compound;
-use byteorder::{BigEndian, LittleEndian, ReadBytesExt, WriteBytesExt};
-use integer_encoding::{VarIntReader, VarIntWriter};
+use bstr::BString;
 
-use crate::binary::mutf8;
-use crate::binary::source::Budget;
-use crate::error::{InvalidVarint, StringLengthExceeded, UnexpectedEnd};
-use crate::{EndiannessImpl, Error, FieldType, MAX_STRING_LEN, Value, ValueList, Variant};
+use crate::binary::{Wire, mutf8};
+use crate::compound::{self, SMALL_MAX};
+use crate::error::{duplicate_key, unexpected_end};
+use crate::options::{Budget, Depth, ENTRY_OVERHEAD};
+use crate::split::{Container, ContainerRef, Leaf, LeafList, LeafTag, Split, TagKind};
+use crate::value::{discard, drop_iterative};
+use crate::{Compound, DecodeOptions, Error, ErrorKind, Key, List, Tag, Value};
 
-/// Upper bound, **in bytes**, on how much capacity a single reservation may
-/// speculatively claim from an attacker-controlled wire length before any bytes
-/// are actually read. See [`prealloc_cap`].
-const MAX_PREALLOC_BYTES: usize = 4096;
+#[cfg(any(feature = "facet", feature = "serde"))]
+mod keys;
+#[cfg(any(feature = "facet", feature = "serde"))]
+mod typed;
+#[cfg(any(feature = "facet", feature = "serde"))]
+pub(crate) use keys::{KeySet, Keys};
+#[cfg(any(feature = "facet", feature = "serde"))]
+use typed::Skipping;
 
-/// Caps a wire-supplied element count at [`MAX_PREALLOC_BYTES`] worth of `T`.
-///
-/// The real allocation still grows to fit genuine data; this only bounds the
-/// *initial* reservation, so a bogus multi-gigabyte length cannot commit the
-/// process to a huge allocation before a single payload byte has been read.
-///
-/// The cap is in bytes rather than elements because the reservations nest:
-/// `read_list` recurses before any element is read, so up to `MAX_DEPTH`
-/// frames are live at once, each holding its own `Vec`. A per-element cap would
-/// multiply by `size_of::<T>()` — 4096 `ValueList`s is 128 KiB per level, 64 MiB
-/// over a 511-deep chain, from 2.5 KiB of input. In bytes, the same chain
-/// reserves at most `MAX_DEPTH * MAX_PREALLOC_BYTES` (~2 MiB) in total,
-/// whatever the element type.
+pub(crate) const MAX_STRING_LEN: usize = u16::MAX as usize;
+const MAX_BEDROCK_STRING_LEN: usize = i16::MAX as usize;
+
+const MAX_VARINT_STRING_LEN: usize = u32::MAX as usize;
+
+const MAX_LIST_LEN: usize = i32::MAX as usize;
+
+const STREAM_PREALLOC: usize = 4096;
+
+const STREAM_CHUNK: usize = 1 << 16;
+
+#[cfg(any(feature = "facet", feature = "serde"))]
+pub(crate) const fn key_copy_cost(len: usize) -> usize {
+    ENTRY_OVERHEAD + len
+}
+
+fn eof() -> Error {
+    Error::new(ErrorKind::UnexpectedEof)
+}
+
+pub(crate) trait Input {
+    fn position(&self) -> u64;
+
+    fn read_array<const N: usize>(&mut self) -> Result<[u8; N], Error>;
+
+    fn read_vec(&mut self, len: usize) -> Result<Vec<u8>, Error>;
+
+    fn read_with<T>(&mut self, len: usize, f: impl FnOnce(&[u8]) -> T) -> Result<T, Error>;
+
+    fn ensure(&self, len: usize) -> Result<(), Error>;
+
+    fn prealloc(&self, len: usize) -> usize;
+
+    #[inline]
+    fn take_varu64(&mut self, _: usize) -> Option<u64> {
+        None
+    }
+
+    #[cfg(any(feature = "facet", feature = "serde"))]
+    fn skip(&mut self, len: usize) -> Result<(), Error>;
+}
+
+/// Slice input for a [`Deserializer`](crate::serde::Deserializer), from which strings and
+/// byte arrays can be borrowed.
+pub struct SliceInput<'a> {
+    data: &'a [u8],
+    pos: usize,
+    limit: usize,
+    max_bytes: usize,
+}
+
+impl<'a> SliceInput<'a> {
+    pub(crate) fn new(data: &'a [u8], max_bytes: usize) -> Self {
+        SliceInput {
+            data,
+            pos: 0,
+            limit: data.len().min(max_bytes),
+            max_bytes,
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.pos == self.data.len()
+    }
+
+    pub(crate) fn rest(&self) -> &'a [u8] {
+        &self.data[self.pos..]
+    }
+
+    fn short(&self, len: usize) -> Error {
+        if self.pos.saturating_add(len) > self.data.len() {
+            eof()
+        } else {
+            Error::new(ErrorKind::MaxBytesExceeded {
+                max: self.max_bytes,
+            })
+        }
+    }
+
+    #[inline]
+    fn take(&mut self, len: usize) -> Result<&'a [u8], Error> {
+        if len > self.limit - self.pos {
+            return Err(self.short(len));
+        }
+        let bytes = &self.data[self.pos..self.pos + len];
+        self.pos += len;
+        Ok(bytes)
+    }
+}
+
+impl Input for SliceInput<'_> {
+    fn position(&self) -> u64 {
+        self.pos as u64
+    }
+
+    #[inline]
+    fn read_array<const N: usize>(&mut self) -> Result<[u8; N], Error> {
+        let mut out = [0; N];
+        out.copy_from_slice(self.take(N)?);
+        Ok(out)
+    }
+
+    fn read_vec(&mut self, len: usize) -> Result<Vec<u8>, Error> {
+        Ok(self.take(len)?.to_vec())
+    }
+
+    fn read_with<T>(&mut self, len: usize, f: impl FnOnce(&[u8]) -> T) -> Result<T, Error> {
+        Ok(f(self.take(len)?))
+    }
+
+    fn ensure(&self, len: usize) -> Result<(), Error> {
+        if len > self.limit - self.pos {
+            return Err(self.short(len));
+        }
+        Ok(())
+    }
+
+    fn prealloc(&self, len: usize) -> usize {
+        len
+    }
+
+    #[inline]
+    fn take_varu64(&mut self, max_len: usize) -> Option<u64> {
+        let rest = &self.data[self.pos..self.limit];
+        let mut out = 0u64;
+        for (i, &byte) in rest.iter().take(max_len).enumerate() {
+            let bits = u64::from(byte & 0x7F);
+            let shift = 7 * i as u32;
+            out |= bits << shift;
+            if byte & 0x80 == 0 {
+                if i == max_len - 1 && (bits << shift) >> shift != bits {
+                    return None;
+                }
+                self.pos += i + 1;
+                return Some(out);
+            }
+        }
+        None
+    }
+
+    #[cfg(any(feature = "facet", feature = "serde"))]
+    fn skip(&mut self, len: usize) -> Result<(), Error> {
+        self.take(len).map(drop)
+    }
+}
+
+/// Reader input for a [`Deserializer`](crate::serde::Deserializer), reading no further
+/// than the end of each document.
+pub struct ReadInput<R> {
+    reader: R,
+    pos: u64,
+    left: usize,
+    max_bytes: usize,
+}
+
+impl<R: Read> ReadInput<R> {
+    pub(crate) fn new(reader: R, max_bytes: usize) -> Self {
+        ReadInput {
+            reader,
+            pos: 0,
+            left: max_bytes,
+            max_bytes,
+        }
+    }
+
+    #[cfg(feature = "serde")]
+    pub(crate) fn into_inner(self) -> R {
+        self.reader
+    }
+}
+
+impl<R: Read> Input for ReadInput<R> {
+    fn position(&self) -> u64 {
+        self.pos
+    }
+
+    #[inline]
+    fn read_array<const N: usize>(&mut self) -> Result<[u8; N], Error> {
+        self.ensure(N)?;
+        let mut out = [0; N];
+        self.reader.read_exact(&mut out)?;
+        self.left -= N;
+        self.pos += N as u64;
+        Ok(out)
+    }
+
+    fn read_vec(&mut self, len: usize) -> Result<Vec<u8>, Error> {
+        self.ensure(len)?;
+        let mut out = Vec::with_capacity(len.min(STREAM_CHUNK));
+        (&mut self.reader).take(len as u64).read_to_end(&mut out)?;
+        if out.len() != len {
+            return Err(eof());
+        }
+        self.left -= len;
+        self.pos += len as u64;
+        Ok(out)
+    }
+
+    fn read_with<T>(&mut self, len: usize, f: impl FnOnce(&[u8]) -> T) -> Result<T, Error> {
+        if len <= 64 {
+            self.ensure(len)?;
+            let mut buf = [0; 64];
+            self.reader.read_exact(&mut buf[..len])?;
+            self.left -= len;
+            self.pos += len as u64;
+            return Ok(f(&buf[..len]));
+        }
+        Ok(f(&self.read_vec(len)?))
+    }
+
+    fn ensure(&self, len: usize) -> Result<(), Error> {
+        if len > self.left {
+            return Err(Error::new(ErrorKind::MaxBytesExceeded {
+                max: self.max_bytes,
+            }));
+        }
+        Ok(())
+    }
+
+    fn prealloc(&self, len: usize) -> usize {
+        len.min(STREAM_PREALLOC)
+    }
+
+    #[cfg(any(feature = "facet", feature = "serde"))]
+    fn skip(&mut self, len: usize) -> Result<(), Error> {
+        self.ensure(len)?;
+        let skipped = std::io::copy(
+            &mut (&mut self.reader).take(len as u64),
+            &mut std::io::sink(),
+        )?;
+        if skipped != len as u64 {
+            return Err(eof());
+        }
+        self.left -= len;
+        self.pos += skipped;
+        Ok(())
+    }
+}
+
+#[cfg(feature = "serde")]
+pub(crate) trait Borrowing<'de>: Input {
+    fn read_cow(&mut self, len: usize) -> Result<Cow<'de, [u8]>, Error>;
+}
+
+#[cfg(feature = "serde")]
+impl<'de> Borrowing<'de> for SliceInput<'de> {
+    fn read_cow(&mut self, len: usize) -> Result<Cow<'de, [u8]>, Error> {
+        self.take(len).map(Cow::Borrowed)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de, R: Read> Borrowing<'de> for ReadInput<R> {
+    fn read_cow(&mut self, len: usize) -> Result<Cow<'de, [u8]>, Error> {
+        self.read_vec(len).map(Cow::Owned)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de, I: Borrowing<'de>> Reader<I> {
+    pub(crate) fn read_str_cow<W: Wire>(&mut self) -> Result<Cow<'de, [u8]>, Error> {
+        let len = self.read_str_len::<W>()?;
+        self.charge(len)?;
+        Ok(W::str_from_wire(self.input.read_cow(len)?))
+    }
+
+    pub(crate) fn read_bytes_cow(&mut self, len: usize) -> Result<Cow<'de, [u8]>, Error> {
+        self.charge(len)?;
+        self.input.read_cow(len)
+    }
+}
+
+pub(crate) trait Num: Copy {
+    const SIZE: usize;
+
+    fn read_fixed<I: Input>(input: &mut I, big: bool) -> Result<Self, Error>;
+
+    fn decode_fixed(bytes: &[u8], big: bool) -> Vec<Self>;
+
+    fn put_fixed(self, out: &mut Vec<u8>, big: bool);
+
+    fn store_many(items: &[Self], dst: &mut [u8], big: bool);
+
+    #[inline]
+    fn read<W: Wire, I: Input>(r: &mut Reader<I>) -> Result<Self, Error> {
+        Self::read_fixed(&mut r.input, W::BIG)
+    }
+
+    #[inline]
+    fn read_many<W: Wire, I: Input>(r: &mut Reader<I>, len: usize) -> Result<Vec<Self>, Error> {
+        read_fixed_many::<W, Self, I>(r, len)
+    }
+
+    #[cfg(any(feature = "facet", feature = "serde"))]
+    #[inline]
+    fn skip_many<W: Wire, I: Input>(r: &mut Reader<I>, len: usize) -> Result<(), Error> {
+        r.input.skip(len.checked_mul(Self::SIZE).ok_or_else(eof)?)
+    }
+
+    #[inline]
+    fn put<W: Wire>(self, out: &mut Vec<u8>) {
+        self.put_fixed(out, W::BIG);
+    }
+
+    #[inline]
+    fn put_many<W: Wire>(items: &[Self], out: &mut Vec<u8>) {
+        put_fixed_many::<W, Self>(items, out);
+    }
+}
+
+pub(crate) trait VarNum: Num {
+    fn read_varint<I: Input>(r: &mut Reader<I>) -> Result<Self, Error>;
+
+    fn put_varint(self, out: &mut Vec<u8>);
+}
+
+fn read_fixed_many<W: Wire, T: Num, I: Input>(
+    r: &mut Reader<I>,
+    len: usize,
+) -> Result<Vec<T>, Error> {
+    r.charge_n(len, T::SIZE)?;
+    let bytes = len.checked_mul(T::SIZE).ok_or_else(eof)?;
+    r.input.read_with(bytes, |b| T::decode_fixed(b, W::BIG))
+}
+
+fn read_varint_many<T: VarNum, I: Input>(r: &mut Reader<I>, len: usize) -> Result<Vec<T>, Error> {
+    r.charge_n(len, T::SIZE)?;
+    r.input.ensure(len)?;
+    let mut out = Vec::with_capacity(r.prealloc(len));
+    for _ in 0..len {
+        out.push(T::read_varint(r)?);
+    }
+    Ok(out)
+}
+
+fn put_fixed_many<W: Wire, T: Num>(items: &[T], out: &mut Vec<u8>) {
+    const BUF: usize = 1024;
+    let mut buf = [0u8; BUF];
+    out.reserve(items.len() * T::SIZE);
+    for part in items.chunks(BUF / T::SIZE) {
+        let bytes = &mut buf[..part.len() * T::SIZE];
+        T::store_many(part, bytes, W::BIG);
+        out.extend_from_slice(bytes);
+    }
+}
+
+macro_rules! fixed_width {
+    ($t:ty) => {
+        const SIZE: usize = size_of::<$t>();
+
+        #[inline]
+        fn read_fixed<I: Input>(input: &mut I, big: bool) -> Result<Self, Error> {
+            let bytes = input.read_array::<{ size_of::<$t>() }>()?;
+            Ok(if big {
+                <$t>::from_be_bytes(bytes)
+            } else {
+                <$t>::from_le_bytes(bytes)
+            })
+        }
+
+        #[inline]
+        fn decode_fixed(bytes: &[u8], big: bool) -> Vec<Self> {
+            let (chunks, _) = bytes.as_chunks::<{ size_of::<$t>() }>();
+            if big {
+                chunks.iter().map(|&c| <$t>::from_be_bytes(c)).collect()
+            } else {
+                chunks.iter().map(|&c| <$t>::from_le_bytes(c)).collect()
+            }
+        }
+
+        #[inline]
+        fn store_many(items: &[Self], dst: &mut [u8], big: bool) {
+            let (chunks, _) = dst.as_chunks_mut::<{ size_of::<$t>() }>();
+            for (dst, v) in chunks.iter_mut().zip(items) {
+                *dst = if big {
+                    v.to_be_bytes()
+                } else {
+                    v.to_le_bytes()
+                };
+            }
+        }
+
+        #[inline]
+        fn put_fixed(self, out: &mut Vec<u8>, big: bool) {
+            if big {
+                out.extend_from_slice(&self.to_be_bytes());
+            } else {
+                out.extend_from_slice(&self.to_le_bytes());
+            }
+        }
+    };
+}
+
+macro_rules! varint_on_wire {
+    () => {
+        #[inline]
+        fn read<W: Wire, I: Input>(r: &mut Reader<I>) -> Result<Self, Error> {
+            if W::VARINT {
+                Self::read_varint(r)
+            } else {
+                Self::read_fixed(&mut r.input, W::BIG)
+            }
+        }
+
+        #[inline]
+        fn read_many<W: Wire, I: Input>(r: &mut Reader<I>, len: usize) -> Result<Vec<Self>, Error> {
+            if W::VARINT {
+                read_varint_many::<Self, I>(r, len)
+            } else {
+                read_fixed_many::<W, Self, I>(r, len)
+            }
+        }
+
+        #[cfg(any(feature = "facet", feature = "serde"))]
+        #[inline]
+        fn skip_many<W: Wire, I: Input>(r: &mut Reader<I>, len: usize) -> Result<(), Error> {
+            if !W::VARINT {
+                return r.input.skip(len.checked_mul(Self::SIZE).ok_or_else(eof)?);
+            }
+            for _ in 0..len {
+                Self::read_varint(r)?;
+            }
+            Ok(())
+        }
+
+        #[inline]
+        fn put<W: Wire>(self, out: &mut Vec<u8>) {
+            if W::VARINT {
+                self.put_varint(out);
+            } else {
+                self.put_fixed(out, W::BIG);
+            }
+        }
+
+        #[inline]
+        fn put_many<W: Wire>(items: &[Self], out: &mut Vec<u8>) {
+            if W::VARINT {
+                for &v in items {
+                    v.put_varint(out);
+                }
+            } else {
+                put_fixed_many::<W, Self>(items, out);
+            }
+        }
+    };
+}
+
+impl Num for i8 {
+    fixed_width!(i8);
+}
+
+impl Num for i16 {
+    fixed_width!(i16);
+}
+
+impl Num for f32 {
+    fixed_width!(f32);
+}
+
+impl Num for f64 {
+    fixed_width!(f64);
+}
+
+impl Num for i32 {
+    fixed_width!(i32);
+    varint_on_wire!();
+}
+
+impl Num for i64 {
+    fixed_width!(i64);
+    varint_on_wire!();
+}
+
+impl VarNum for i32 {
+    #[inline]
+    fn read_varint<I: Input>(r: &mut Reader<I>) -> Result<Self, Error> {
+        let n = u32::try_from(r.read_varu64(5)?)
+            .map_err(|_| Error::new(ErrorKind::InvalidVarint { max_len: 5 }))?;
+        Ok((n >> 1).cast_signed() ^ -(n & 1).cast_signed())
+    }
+
+    #[inline]
+    fn put_varint(self, out: &mut Vec<u8>) {
+        put_varu64(out, u64::from(((self << 1) ^ (self >> 31)).cast_unsigned()));
+    }
+}
+
+impl VarNum for i64 {
+    #[inline]
+    fn read_varint<I: Input>(r: &mut Reader<I>) -> Result<Self, Error> {
+        let n = r.read_varu64(10)?;
+        Ok((n >> 1).cast_signed() ^ -(n & 1).cast_signed())
+    }
+
+    #[inline]
+    fn put_varint(self, out: &mut Vec<u8>) {
+        put_varu64(out, ((self << 1) ^ (self >> 63)).cast_unsigned());
+    }
+}
+
+fn min_payload<W: Wire>(tag: Tag) -> usize {
+    match tag {
+        Tag::End => 0,
+        Tag::Byte | Tag::Compound => 1,
+        Tag::Int | Tag::Long | Tag::ByteArray | Tag::String | Tag::IntArray | Tag::LongArray
+            if W::VARINT =>
+        {
+            1
+        }
+        Tag::List if W::VARINT => 2,
+        Tag::Short | Tag::String => 2,
+        Tag::Int | Tag::Float | Tag::ByteArray | Tag::IntArray | Tag::LongArray => 4,
+        Tag::List => 5,
+        Tag::Long | Tag::Double => 8,
+    }
+}
+
+pub(crate) struct Reader<I> {
+    pub(crate) input: I,
+    budget: Budget,
+    depth: Depth,
+    #[cfg(any(feature = "facet", feature = "serde"))]
+    pub(crate) keys: Keys,
+    #[cfg(any(feature = "facet", feature = "serde"))]
+    skipping: Vec<Skipping>,
+    #[cfg(feature = "facet")]
+    key: Vec<u8>,
+    pending: Vec<(Key, Value)>,
+}
+
+impl<I: Input> Reader<I> {
+    pub(crate) fn new(input: I, options: &DecodeOptions) -> Self {
+        Reader {
+            input,
+            budget: Budget::new(options),
+            depth: Depth::new(options.max_depth_or_default()),
+            #[cfg(any(feature = "facet", feature = "serde"))]
+            keys: Keys::default(),
+            #[cfg(any(feature = "facet", feature = "serde"))]
+            skipping: Vec::new(),
+            #[cfg(feature = "facet")]
+            key: Vec::new(),
+            pending: Vec::new(),
+        }
+    }
+
+    pub(crate) fn position(&self) -> u64 {
+        self.input.position()
+    }
+
+    pub(crate) fn input(&self) -> &I {
+        &self.input
+    }
+
+    pub(crate) fn read_document<T>(
+        input: I,
+        options: &DecodeOptions,
+        read_root: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<(T, I), Error> {
+        let mut r = Reader::new(input, options);
+        match read_root(&mut r) {
+            Ok(value) => Ok((value, r.input)),
+            Err(e) => Err(e.or_offset(r.position())),
+        }
+    }
+
+    fn admit_key(&mut self, present: bool, key: &[u8], at: u64) -> Result<(), Error> {
+        if present {
+            self.repeated_key(key, at)
+        } else {
+            self.charge(ENTRY_OVERHEAD + size_of::<Value>())
+        }
+    }
+
+    pub(crate) fn repeated_key(&self, key: &[u8], at: u64) -> Result<(), Error> {
+        if self.budget.allows_duplicate_keys() {
+            Ok(())
+        } else {
+            Err(duplicate_key(key).or_offset(at))
+        }
+    }
+
+    #[inline]
+    pub(crate) fn enter(&self, depth: usize) -> Result<(), Error> {
+        self.depth.enter(depth)
+    }
+
+    #[inline]
+    pub(crate) fn charge(&mut self, bytes: usize) -> Result<(), Error> {
+        self.budget.charge(bytes)
+    }
+
+    #[inline]
+    pub(crate) fn charge_n(&mut self, len: usize, size: usize) -> Result<(), Error> {
+        self.budget.charge(len.saturating_mul(size))
+    }
+
+    #[inline]
+    pub(crate) fn read_u8(&mut self) -> Result<u8, Error> {
+        Ok(self.input.read_array::<1>()?[0])
+    }
+
+    pub(crate) fn read_tag(&mut self) -> Result<Tag, Error> {
+        let pos = self.position();
+        let byte = self.read_u8()?;
+        Tag::try_from(byte).map_err(|e| e.or_offset(pos))
+    }
+
+    #[inline]
+    pub(crate) fn read_num<W: Wire, T: Num>(&mut self) -> Result<T, Error> {
+        T::read::<W, I>(self)
+    }
+
+    #[inline]
+    fn read_varu64(&mut self, max_len: usize) -> Result<u64, Error> {
+        match self.input.take_varu64(max_len) {
+            Some(value) => Ok(value),
+            None => self.read_varu64_bytewise(max_len),
+        }
+    }
+
+    #[inline(never)]
+    fn read_varu64_bytewise(&mut self, max_len: usize) -> Result<u64, Error> {
+        let mut out = 0u64;
+        for i in 0..max_len {
+            let byte = self.read_u8()?;
+            let bits = u64::from(byte & 0x7F);
+            let shift = 7 * i as u32;
+            if i == max_len - 1 && (byte & 0x80 != 0 || (bits << shift) >> shift != bits) {
+                break;
+            }
+            out |= bits << shift;
+            if byte & 0x80 == 0 {
+                return Ok(out);
+            }
+        }
+        Err(Error::new(ErrorKind::InvalidVarint { max_len }))
+    }
+
+    pub(crate) fn read_len<W: Wire>(&mut self, tag: Tag) -> Result<usize, Error> {
+        let len: i32 = self.read_num::<W, i32>()?;
+        let len =
+            usize::try_from(len).map_err(|_| Error::new(ErrorKind::NegativeLength { len }))?;
+        self.input
+            .ensure(len.saturating_mul(min_payload::<W>(tag)))?;
+        Ok(len)
+    }
+
+    pub(crate) fn prealloc(&self, len: usize) -> usize {
+        self.input.prealloc(len)
+    }
+
+    fn read_str_len<W: Wire>(&mut self) -> Result<usize, Error> {
+        if W::VARINT {
+            let len = u32::try_from(self.read_varu64(5)?)
+                .map_err(|_| Error::new(ErrorKind::InvalidVarint { max_len: 5 }))?;
+            return Ok(usize::try_from(len).unwrap_or(usize::MAX));
+        }
+        Ok(usize::from(self.read_num::<W, i16>()?.cast_unsigned()))
+    }
+
+    pub(crate) fn read_str<W: Wire>(&mut self) -> Result<Vec<u8>, Error> {
+        let len = self.read_str_len::<W>()?;
+        self.charge(len)?;
+        let bytes = self.input.read_vec(len)?;
+        Ok(W::str_from_wire(Cow::Owned(bytes)).into_owned())
+    }
+
+    pub(crate) fn read_name<W: Wire>(&mut self) -> Result<Key, Error> {
+        let len = self.read_str_len::<W>()?;
+        self.charge(len)?;
+        self.input.read_with(len, |bytes| {
+            Key::from(W::str_from_wire(Cow::Borrowed(bytes)))
+        })
+    }
+
+    #[cfg(feature = "facet")]
+    pub(crate) fn read_key<W: Wire>(&mut self) -> Result<Vec<u8>, Error> {
+        let len = self.read_str_len::<W>()?;
+        self.charge(len)?;
+        let mut key = std::mem::take(&mut self.key);
+        key.clear();
+        self.input
+            .read_with(len, |bytes| key.extend_from_slice(bytes))?;
+        Ok(W::str_from_wire(Cow::Owned(key)).into_owned())
+    }
+
+    #[cfg(feature = "facet")]
+    pub(crate) fn reuse_key(&mut self, key: Vec<u8>) {
+        self.key = key;
+    }
+
+    pub(crate) fn read_nums<W: Wire, T: Num>(&mut self, len: usize) -> Result<Vec<T>, Error> {
+        T::read_many::<W, I>(self, len)
+    }
+
+    pub(crate) fn read_bytes(&mut self, len: usize) -> Result<Vec<u8>, Error> {
+        self.charge(len)?;
+        self.input.read_vec(len)
+    }
+
+    pub(crate) fn read_byte_array<W: Wire>(&mut self) -> Result<Vec<u8>, Error> {
+        let len = self.read_len::<W>(Tag::Byte)?;
+        self.read_bytes(len)
+    }
+
+    pub(crate) fn read_int_array<W: Wire>(&mut self) -> Result<Vec<i32>, Error> {
+        let len = self.read_len::<W>(Tag::Int)?;
+        self.read_nums::<W, i32>(len)
+    }
+
+    pub(crate) fn read_long_array<W: Wire>(&mut self) -> Result<Vec<i64>, Error> {
+        let len = self.read_len::<W>(Tag::Long)?;
+        self.read_nums::<W, i64>(len)
+    }
+}
+
 #[inline]
-fn prealloc_cap<T>(len: usize) -> usize {
-    // `size_of::<T>()` is 0 for a ZST; `max(1)` keeps the division defined and
-    // simply leaves such a length uncapped, which costs no memory.
-    len.min(MAX_PREALLOC_BYTES / size_of::<T>().max(1))
+fn put_varu64(out: &mut Vec<u8>, mut v: u64) {
+    while v >= 0x80 {
+        out.push((v as u8) | 0x80);
+        v >>= 7;
+    }
+    out.push(v as u8);
 }
 
-/// Maximum number of bytes a 32-bit varint may occupy on the wire.
-///
-/// `ceil(32 / 7) == 5`: seven payload bits per byte. A longer varint would
-/// shift past the width of an `i32`. Used only to label the error; the bound
-/// itself is enforced by `integer_encoding`.
-const MAX_VARINT32_BYTES: usize = 5;
-
-/// Maximum number of bytes a 64-bit varint may occupy on the wire.
-///
-/// `ceil(64 / 7) == 10`; see [`MAX_VARINT32_BYTES`].
-const MAX_VARINT64_BYTES: usize = 10;
-
-// The depth guard itself (`check_depth`/`max_depth_exceeded`) lives in the crate
-// root: the SNBT codec enforces the same `MAX_DEPTH` and must build without the
-// `nbt` feature.
-pub(crate) use crate::check_depth;
-
-fn invalid_varint(max_bytes: usize) -> Error {
-    Error::InvalidVarint(InvalidVarint {
-        max_bytes,
-        #[cfg(feature = "error-context")]
-        at: String::from("unknown"),
-        #[cfg(feature = "error-context")]
-        index: None,
-    })
+pub(crate) fn string_too_long(len: usize, max: usize) -> Error {
+    Error::new(ErrorKind::StringTooLong { len, max })
 }
 
-fn string_too_long(len: usize) -> Error {
-    Error::StringLengthExceeded(StringLengthExceeded {
-        len,
-        max: MAX_STRING_LEN,
-        #[cfg(feature = "error-context")]
-        at: String::from("unknown"),
-        #[cfg(feature = "error-context")]
-        index: None,
-    })
+#[inline]
+pub(crate) fn put_num<W: Wire, T: Num>(out: &mut Vec<u8>, v: T) {
+    v.put::<W>(out);
 }
 
-/// Translates an `integer_encoding` read failure into an [`Error`].
-///
-/// The crate signals an overlong varint (one that runs past its type's maximum
-/// byte count) with [`std::io::ErrorKind::InvalidData`]; a genuinely truncated
-/// stream comes back as [`std::io::ErrorKind::UnexpectedEof`] and keeps flowing
-/// through the normal `From<io::Error>` mapping.
-fn varint_err(e: std::io::Error, max_bytes: usize) -> Error {
-    if e.kind() == std::io::ErrorKind::InvalidData {
-        invalid_varint(max_bytes)
+#[inline]
+pub(crate) fn put_tag(out: &mut Vec<u8>, tag: Tag) {
+    out.push(tag.into());
+}
+
+pub(crate) fn put_len<W: Wire>(out: &mut Vec<u8>, len: usize) -> Result<(), Error> {
+    let len = i32::try_from(len).map_err(|_| {
+        Error::new(ErrorKind::ListTooLong {
+            len,
+            max: MAX_LIST_LEN,
+        })
+    })?;
+    put_num::<W, i32>(out, len);
+    Ok(())
+}
+
+pub(crate) fn put_str<W: Wire>(out: &mut Vec<u8>, bytes: &[u8]) -> Result<(), Error> {
+    if W::MUTF8 {
+        mutf8::put_str(out, bytes)
     } else {
-        Error::from(e)
+        put_raw_str::<W>(out, bytes)
     }
 }
 
-/// Reads an unsigned LEB128 varint, bounded to [`MAX_VARINT32_BYTES`].
-fn read_varu32<R: ReadBytesExt>(r: &mut R) -> Result<u32, Error> {
-    r.read_varint::<u32>()
-        .map_err(|e| varint_err(e, MAX_VARINT32_BYTES))
-}
-
-/// Reads a zigzag-encoded 32-bit varint.
-fn read_vari32<R: ReadBytesExt>(r: &mut R) -> Result<i32, Error> {
-    r.read_varint::<i32>()
-        .map_err(|e| varint_err(e, MAX_VARINT32_BYTES))
-}
-
-/// Reads a zigzag-encoded 64-bit varint.
-fn read_vari64<R: ReadBytesExt>(r: &mut R) -> Result<i64, Error> {
-    r.read_varint::<i64>()
-        .map_err(|e| varint_err(e, MAX_VARINT64_BYTES))
-}
-
-pub(crate) fn write_i16<F: EndiannessImpl, W: WriteBytesExt>(
-    w: &mut W,
-    v: i16,
-) -> Result<(), Error> {
-    match F::AS_ENUM {
-        Variant::BigEndian => w.write_i16::<BigEndian>(v)?,
-        Variant::LittleEndian | Variant::VarintEndian => w.write_i16::<LittleEndian>(v)?,
+#[inline]
+fn put_raw_str<W: Wire>(out: &mut Vec<u8>, bytes: &[u8]) -> Result<(), Error> {
+    let len = bytes.len();
+    if W::VARINT {
+        let len = u32::try_from(len).map_err(|_| string_too_long(len, MAX_VARINT_STRING_LEN))?;
+        put_varu64(out, u64::from(len));
+    } else {
+        let len = i16::try_from(len).map_err(|_| string_too_long(len, MAX_BEDROCK_STRING_LEN))?;
+        put_num::<W, i16>(out, len);
     }
+    out.extend_from_slice(bytes);
     Ok(())
 }
 
-pub(crate) fn write_i32<F: EndiannessImpl, W: WriteBytesExt>(
-    w: &mut W,
-    v: i32,
-) -> Result<(), Error> {
-    match F::AS_ENUM {
-        Variant::BigEndian => w.write_i32::<BigEndian>(v)?,
-        Variant::LittleEndian => w.write_i32::<LittleEndian>(v)?,
-        Variant::VarintEndian => {
-            w.write_varint(v)?;
-        }
-    }
+pub(crate) fn put_nums<W: Wire, T: Num>(out: &mut Vec<u8>, items: &[T]) {
+    T::put_many::<W>(items, out);
+}
+
+pub(crate) fn put_byte_array<W: Wire>(out: &mut Vec<u8>, bytes: &[u8]) -> Result<(), Error> {
+    put_len::<W>(out, bytes.len())?;
+    out.extend_from_slice(bytes);
     Ok(())
 }
 
-pub(crate) fn write_i64<F: EndiannessImpl, W: WriteBytesExt>(
-    w: &mut W,
-    v: i64,
-) -> Result<(), Error> {
-    match F::AS_ENUM {
-        Variant::BigEndian => w.write_i64::<BigEndian>(v)?,
-        Variant::LittleEndian => w.write_i64::<LittleEndian>(v)?,
-        Variant::VarintEndian => {
-            w.write_varint(v)?;
-        }
-    }
+pub(crate) fn put_num_array<W: Wire, T: Num>(out: &mut Vec<u8>, items: &[T]) -> Result<(), Error> {
+    put_len::<W>(out, items.len())?;
+    put_nums::<W, T>(out, items);
     Ok(())
 }
 
-pub(crate) fn write_f32<F: EndiannessImpl, W: WriteBytesExt>(
-    w: &mut W,
-    v: f32,
-) -> Result<(), Error> {
-    match F::AS_ENUM {
-        Variant::BigEndian => w.write_f32::<BigEndian>(v)?,
-        Variant::LittleEndian | Variant::VarintEndian => w.write_f32::<LittleEndian>(v)?,
-    }
-    Ok(())
-}
-
-pub(crate) fn write_f64<F: EndiannessImpl, W: WriteBytesExt>(
-    w: &mut W,
-    v: f64,
-) -> Result<(), Error> {
-    match F::AS_ENUM {
-        Variant::BigEndian => w.write_f64::<BigEndian>(v)?,
-        Variant::LittleEndian | Variant::VarintEndian => w.write_f64::<LittleEndian>(v)?,
-    }
-    Ok(())
-}
-
-/// Writes a `String`-tag length prefix: a `u16` for the big/little variants, a
-/// `u32` varint for the varint variant.
-///
-/// Rejects anything over [`MAX_STRING_LEN`]. Without the check the big/little
-/// variants would wrap the length to a `u16` and silently emit a stream that
-/// decodes as something else.
-pub(crate) fn write_str_len<F: EndiannessImpl, W: WriteBytesExt>(
-    w: &mut W,
-    len: usize,
-) -> Result<(), Error> {
-    if len > MAX_STRING_LEN {
-        return Err(string_too_long(len));
-    }
-    match F::AS_ENUM {
-        Variant::BigEndian => w.write_u16::<BigEndian>(len as u16)?,
-        Variant::LittleEndian => w.write_u16::<LittleEndian>(len as u16)?,
-        Variant::VarintEndian => {
-            w.write_varint(len as u32)?;
-        }
-    }
-    Ok(())
-}
-
-/// Writes a `List`/array length prefix: a signed `i32` for the big/little
-/// variants, an `i32` varint for the varint variant.
-pub(crate) fn write_seq_len<F: EndiannessImpl, W: WriteBytesExt>(
-    w: &mut W,
-    len: usize,
-) -> Result<(), Error> {
-    match F::AS_ENUM {
-        Variant::BigEndian => w.write_i32::<BigEndian>(len as i32)?,
-        Variant::LittleEndian => w.write_i32::<LittleEndian>(len as i32)?,
-        Variant::VarintEndian => {
-            w.write_varint(len as i32)?;
-        }
-    }
-    Ok(())
-}
-
-/// Writes a raw `String`-tag payload (length prefix + raw bytes, no UTF-8
-/// validation).
-pub(crate) fn write_str_payload<F: EndiannessImpl, W: WriteBytesExt>(
-    w: &mut W,
-    bytes: &[u8],
-) -> Result<(), Error> {
-    write_str_len::<F, W>(w, bytes.len())?;
-    w.write_all(bytes)?;
-    Ok(())
-}
-
-pub(crate) fn read_i8<R: ReadBytesExt>(r: &mut R) -> Result<i8, Error> {
-    Ok(r.read_i8()?)
-}
-
-pub(crate) fn read_i16<F: EndiannessImpl, R: ReadBytesExt>(r: &mut R) -> Result<i16, Error> {
-    Ok(match F::AS_ENUM {
-        Variant::BigEndian => r.read_i16::<BigEndian>()?,
-        Variant::LittleEndian | Variant::VarintEndian => r.read_i16::<LittleEndian>()?,
-    })
-}
-
-pub(crate) fn read_i32<F: EndiannessImpl, R: ReadBytesExt>(r: &mut R) -> Result<i32, Error> {
-    Ok(match F::AS_ENUM {
-        Variant::BigEndian => r.read_i32::<BigEndian>()?,
-        Variant::LittleEndian => r.read_i32::<LittleEndian>()?,
-        Variant::VarintEndian => read_vari32(r)?,
-    })
-}
-
-pub(crate) fn read_i64<F: EndiannessImpl, R: ReadBytesExt>(r: &mut R) -> Result<i64, Error> {
-    Ok(match F::AS_ENUM {
-        Variant::BigEndian => r.read_i64::<BigEndian>()?,
-        Variant::LittleEndian => r.read_i64::<LittleEndian>()?,
-        Variant::VarintEndian => read_vari64(r)?,
-    })
-}
-
-pub(crate) fn read_f32<F: EndiannessImpl, R: ReadBytesExt>(r: &mut R) -> Result<f32, Error> {
-    Ok(match F::AS_ENUM {
-        Variant::BigEndian => r.read_f32::<BigEndian>()?,
-        Variant::LittleEndian | Variant::VarintEndian => r.read_f32::<LittleEndian>()?,
-    })
-}
-
-pub(crate) fn read_f64<F: EndiannessImpl, R: ReadBytesExt>(r: &mut R) -> Result<f64, Error> {
-    Ok(match F::AS_ENUM {
-        Variant::BigEndian => r.read_f64::<BigEndian>()?,
-        Variant::LittleEndian | Variant::VarintEndian => r.read_f64::<LittleEndian>()?,
-    })
-}
-
-/// Reads a `String`-tag length prefix.
-///
-/// The big/little variants are naturally bounded by their `u16` prefix. The
-/// varint variant is not, so its length is rejected before any allocation once
-/// it exceeds [`MAX_STRING_LEN`]: three bytes of input must not be able to make
-/// the decoder commit to a large read.
-pub(crate) fn read_str_len<F: EndiannessImpl, R: ReadBytesExt>(r: &mut R) -> Result<u32, Error> {
-    Ok(match F::AS_ENUM {
-        Variant::BigEndian => u32::from(r.read_u16::<BigEndian>()?),
-        Variant::LittleEndian => u32::from(r.read_u16::<LittleEndian>()?),
-        Variant::VarintEndian => {
-            let len = read_varu32(r)?;
-            if len as usize > MAX_STRING_LEN {
-                return Err(string_too_long(len as usize));
-            }
-            len
-        }
-    })
-}
-
-/// Reads a `List`/array length prefix (as an unsigned count).
-pub(crate) fn read_seq_len<F: EndiannessImpl, R: ReadBytesExt>(r: &mut R) -> Result<u32, Error> {
-    Ok(match F::AS_ENUM {
-        Variant::BigEndian => r.read_i32::<BigEndian>()?.cast_unsigned(),
-        Variant::LittleEndian => r.read_i32::<LittleEndian>()?.cast_unsigned(),
-        Variant::VarintEndian => read_vari32(r)?.cast_unsigned(),
-    })
-}
-
-/// Reads exactly `len` bytes without trusting `len` for the initial allocation.
-///
-/// `len` comes straight off the wire, so we cap the up-front reservation with
-/// [`prealloc_cap`] and let [`Read::read_to_end`] grow the buffer to fit the
-/// bytes that are actually present. A truncated stream therefore yields fewer
-/// bytes than promised and surfaces as an [`Error::UnexpectedEof`].
-fn read_exact_bounded<R: ReadBytesExt>(r: &mut R, len: usize) -> Result<Vec<u8>, Error> {
-    let mut buf = Vec::with_capacity(prealloc_cap::<u8>(len));
-    let read = r.take(len as u64).read_to_end(&mut buf)?;
-    if read != len {
-        return Err(Error::from(std::io::Error::from(
-            std::io::ErrorKind::UnexpectedEof,
-        )));
-    }
-    Ok(buf)
-}
-
-/// Reads a raw `String`-tag payload (length prefix + raw bytes).
-pub(crate) fn read_str_payload<F: EndiannessImpl, R: Budget>(r: &mut R) -> Result<Vec<u8>, Error> {
-    let len = read_str_len::<F, R>(r)? as usize;
-    read_exact_bounded(r, len)
-}
-
-/// Reads a `String`-tag payload as text: Java's modified UTF-8 for the
-/// big-endian variant, plain UTF-8 otherwise.
-pub(crate) fn read_string<F: EndiannessImpl, R: Budget>(r: &mut R) -> Result<String, Error> {
-    let bytes = read_str_payload::<F, R>(r)?;
-    Ok(match F::AS_ENUM {
-        Variant::BigEndian => mutf8::decode(bytes)?,
-        Variant::LittleEndian | Variant::VarintEndian => String::from_utf8(bytes)?,
-    })
-}
-
-/// Writes text as a `String`-tag payload, the mirror of [`read_string`].
-pub(crate) fn write_string<F: EndiannessImpl, W: WriteBytesExt>(
-    w: &mut W,
-    s: &str,
-) -> Result<(), Error> {
-    match F::AS_ENUM {
-        Variant::BigEndian => write_str_payload::<F, W>(w, &mutf8::encode(s)),
-        Variant::LittleEndian | Variant::VarintEndian => write_str_payload::<F, W>(w, s.as_bytes()),
-    }
-}
-
-/// Reads a single tag byte and converts it to a [`FieldType`].
-pub(crate) fn read_tag<R: ReadBytesExt>(r: &mut R) -> Result<FieldType, Error> {
-    FieldType::try_from(
-        r.read_u8()?,
-        #[cfg(feature = "error-context")]
-        &mut None,
-        #[cfg(feature = "error-context")]
-        None,
-    )
-}
-
-/// Builds the "a `TAG_End` turned up where a value was due" error.
-///
-/// `pub(crate)` because `nbt::de` raises the same error for the same input — a
-/// non-empty list of `TAG_End` — on the derived-target path.
-pub(crate) fn unexpected_end() -> Error {
-    Error::UnexpectedEnd(UnexpectedEnd {
-        #[cfg(feature = "error-context")]
-        at: String::from("unknown"),
-        #[cfg(feature = "error-context")]
-        index: None,
-    })
-}
-
-/// Writes the *payload* of a [`Value`] (its tag byte has already been written by
-/// the caller).
-///
-/// `depth` is the number of containers already entered; it is checked against
-/// [`MAX_DEPTH`] before recursing so that a pathologically nested `Value` fails
-/// with an error instead of overflowing the stack.
-pub(crate) fn write_value<F: EndiannessImpl, W: WriteBytesExt>(
-    w: &mut W,
+pub(crate) fn write_value<W: Wire>(
+    out: &mut Vec<u8>,
     value: &Value,
-    depth: usize,
+    depth: Depth,
 ) -> Result<(), Error> {
-    // Only the two recursive variants are handled here; everything else goes to
-    // `write_leaf_value`. See `read_value` for why the recursive frame is kept
-    // deliberately small.
-    match value {
-        Value::List(list) => write_list::<F, W>(w, list, depth),
-        Value::Compound(map) => write_compound::<F, W>(w, map, depth),
-        leaf => write_leaf_value::<F, W>(w, leaf),
+    match value.split() {
+        Split::Leaf(leaf) => write_leaf_value::<W>(out, leaf),
+        Split::Container(container) => write_container::<W>(out, container, depth),
     }
 }
 
-/// Writes a `TAG_List` payload: the element-type byte, the length, then the
-/// element payloads with no per-element tag byte.
-///
-/// The list is already typed, so there is nothing to validate and no
-/// `Value` to build per element — the payloads are written straight out of the
-/// typed vectors. `depth` counts the containers already entered and is checked
-/// before the elements are written, so one `List` costs exactly one level,
-/// unchanged from before `ValueList` existed.
-pub(crate) fn write_list<F: EndiannessImpl, W: WriteBytesExt>(
-    w: &mut W,
-    list: &ValueList,
-    depth: usize,
+pub(crate) fn write_list<W: Wire>(
+    out: &mut Vec<u8>,
+    list: &List,
+    depth: Depth,
 ) -> Result<(), Error> {
-    check_depth(depth)?;
-    w.write_u8(list.element_type() as u8)?;
-    write_seq_len::<F, W>(w, list.len())?;
-    // Only the two recursive element types live in this frame; the ten leaf
-    // ones go to an `#[inline(never)]` helper, for the reason `read_value`
-    // spells out.
-    match list {
-        ValueList::List(items) => {
-            for item in items {
-                write_list::<F, W>(w, item, depth + 1)?;
-            }
-        }
-        ValueList::Compound(items) => {
-            for item in items {
-                write_compound::<F, W>(w, item, depth + 1)?;
-            }
-        }
-        leaf => write_leaf_list::<F, W>(w, leaf)?,
-    }
-    Ok(())
+    write_container::<W>(out, Container::List(list), depth)
 }
 
-/// Writes a compound *body*: `<tag><key><payload>` per entry, then a `TAG_End`.
-fn write_compound<F: EndiannessImpl, W: WriteBytesExt>(
-    w: &mut W,
+pub(crate) fn write_compound<W: Wire>(
+    out: &mut Vec<u8>,
     map: &Compound,
-    depth: usize,
+    depth: Depth,
 ) -> Result<(), Error> {
-    check_depth(depth)?;
-    for (k, v) in map {
-        w.write_u8(v.discriminant())?;
-        write_str_payload::<F, W>(w, k.as_slice())?;
-        // Dispatch to the nested container directly instead of bouncing through
-        // `write_value`, so a deep document costs one frame per level.
-        match v {
-            Value::List(list) => write_list::<F, W>(w, list, depth + 1)?,
-            Value::Compound(inner) => write_compound::<F, W>(w, inner, depth + 1)?,
-            leaf => write_leaf_value::<F, W>(w, leaf)?,
-        }
-    }
-    w.write_u8(FieldType::End as u8)?;
-    Ok(())
+    write_container::<W>(out, Container::Compound(map), depth)
 }
 
-/// Writes the elements of a list whose element type is not itself a container.
-/// Split out of [`write_list`] (and never inlined) to keep that recursive frame
-/// small.
-#[inline(never)]
-fn write_leaf_list<F: EndiannessImpl, W: WriteBytesExt>(
-    w: &mut W,
-    list: &ValueList,
+enum Writing<'a> {
+    Compound(compound::Iter<'a>),
+    Lists(slice::Iter<'a, List>),
+    Compounds(slice::Iter<'a, Compound>),
+}
+
+impl<'a> Writing<'a> {
+    fn next_child<W: Wire>(
+        &mut self,
+        out: &mut Vec<u8>,
+        depth: Depth,
+    ) -> Result<Option<Writing<'a>>, Error> {
+        loop {
+            let child = match self {
+                Writing::Compound(entries) => {
+                    let Some((key, value)) = entries.next() else {
+                        put_tag(out, Tag::End);
+                        return Ok(None);
+                    };
+                    put_tag(out, value.tag());
+                    put_str::<W>(out, key)?;
+                    match value.split() {
+                        Split::Leaf(leaf) => {
+                            write_leaf_value::<W>(out, leaf)?;
+                            continue;
+                        }
+                        Split::Container(container) => container,
+                    }
+                }
+                Writing::Lists(items) => {
+                    let Some(list) = items.next() else {
+                        return Ok(None);
+                    };
+                    Container::List(list)
+                }
+                Writing::Compounds(items) => {
+                    let Some(map) = items.next() else {
+                        return Ok(None);
+                    };
+                    Container::Compound(map)
+                }
+            };
+            if let Some(writing) = start_writing::<W>(out, child, depth)? {
+                return Ok(Some(writing));
+            }
+        }
+    }
+}
+
+fn write_container<W: Wire>(
+    out: &mut Vec<u8>,
+    root: ContainerRef<'_>,
+    depth: Depth,
 ) -> Result<(), Error> {
+    let Some(mut current) = start_writing::<W>(out, root, depth)? else {
+        return Ok(());
+    };
+    let mut parents = Vec::new();
+    loop {
+        match current.next_child::<W>(out, depth.nested(parents.len() + 1))? {
+            Some(child) => parents.push(std::mem::replace(&mut current, child)),
+            None => match parents.pop() {
+                Some(parent) => current = parent,
+                None => return Ok(()),
+            },
+        }
+    }
+}
+
+fn start_writing<'a, W: Wire>(
+    out: &mut Vec<u8>,
+    container: ContainerRef<'a>,
+    depth: Depth,
+) -> Result<Option<Writing<'a>>, Error> {
+    depth.check()?;
+    let list = match container {
+        Container::Compound(map) => return Ok(Some(Writing::Compound(map.iter()))),
+        Container::List(list) => list,
+    };
+    put_tag(out, list.element_tag());
+    put_len::<W>(out, list.len())?;
+    Ok(match list.split() {
+        Split::Leaf(leaf) => {
+            write_leaf_list::<W>(out, leaf)?;
+            None
+        }
+        Split::Container(Container::List(items)) => Some(Writing::Lists(items.iter())),
+        Split::Container(Container::Compound(items)) => Some(Writing::Compounds(items.iter())),
+    })
+}
+
+fn write_leaf_list<W: Wire>(out: &mut Vec<u8>, list: LeafList<'_>) -> Result<(), Error> {
     match list {
-        // The empty list: the element-type byte and the zero length are the
-        // whole encoding.
-        ValueList::End => {}
-        ValueList::Byte(items) => {
-            for &v in items {
-                w.write_i8(v)?;
-            }
-        }
-        ValueList::Short(items) => {
-            for &v in items {
-                write_i16::<F, W>(w, v)?;
-            }
-        }
-        ValueList::Int(items) => {
-            for &v in items {
-                write_i32::<F, W>(w, v)?;
-            }
-        }
-        ValueList::Long(items) => {
-            for &v in items {
-                write_i64::<F, W>(w, v)?;
-            }
-        }
-        ValueList::Float(items) => {
-            for &v in items {
-                write_f32::<F, W>(w, v)?;
-            }
-        }
-        ValueList::Double(items) => {
-            for &v in items {
-                write_f64::<F, W>(w, v)?;
-            }
-        }
-        ValueList::ByteArray(items) => {
+        LeafList::End => {}
+        LeafList::Byte(items) => put_nums::<W, i8>(out, items),
+        LeafList::Short(items) => put_nums::<W, i16>(out, items),
+        LeafList::Int(items) => put_nums::<W, i32>(out, items),
+        LeafList::Long(items) => put_nums::<W, i64>(out, items),
+        LeafList::Float(items) => put_nums::<W, f32>(out, items),
+        LeafList::Double(items) => put_nums::<W, f64>(out, items),
+        LeafList::ByteArray(items) => {
             for bytes in items {
-                write_seq_len::<F, W>(w, bytes.len())?;
-                w.write_all(bytes)?;
+                put_byte_array::<W>(out, bytes)?;
             }
         }
-        ValueList::String(items) => {
+        LeafList::String(items) => {
             for s in items {
-                write_str_payload::<F, W>(w, s.as_slice())?;
+                put_str::<W>(out, s)?;
             }
         }
-        ValueList::IntArray(items) => {
+        LeafList::IntArray(items) => {
             for ints in items {
-                write_seq_len::<F, W>(w, ints.len())?;
-                for &i in ints {
-                    write_i32::<F, W>(w, i)?;
-                }
+                put_num_array::<W, i32>(out, ints)?;
             }
         }
-        ValueList::LongArray(items) => {
+        LeafList::LongArray(items) => {
             for longs in items {
-                write_seq_len::<F, W>(w, longs.len())?;
-                for &l in longs {
-                    write_i64::<F, W>(w, l)?;
-                }
+                put_num_array::<W, i64>(out, longs)?;
             }
-        }
-        // Unreachable: `write_list` handles the two recursive element types.
-        ValueList::List(_) | ValueList::Compound(_) => {
-            return Err(Error::Other(String::from(
-                "internal error: recursive list routed to the leaf writer",
-            )));
         }
     }
     Ok(())
 }
 
-/// Writes the payload of a non-recursive [`Value`] variant. Split out of
-/// [`write_value`] (and never inlined) to keep that recursive frame small.
-#[inline(never)]
-fn write_leaf_value<F: EndiannessImpl, W: WriteBytesExt>(
-    w: &mut W,
-    value: &Value,
-) -> Result<(), Error> {
-    match value {
-        Value::Byte(v) => w.write_i8(*v)?,
-        Value::Short(v) => write_i16::<F, W>(w, *v)?,
-        Value::Int(v) => write_i32::<F, W>(w, *v)?,
-        Value::Long(v) => write_i64::<F, W>(w, *v)?,
-        Value::Float(v) => write_f32::<F, W>(w, *v)?,
-        Value::Double(v) => write_f64::<F, W>(w, *v)?,
-        Value::ByteArray(bytes) => {
-            write_seq_len::<F, W>(w, bytes.len())?;
-            w.write_all(bytes)?;
-        }
-        Value::String(s) => write_str_payload::<F, W>(w, s.as_slice())?,
-        Value::IntArray(ints) => {
-            write_seq_len::<F, W>(w, ints.len())?;
-            for &i in ints {
-                write_i32::<F, W>(w, i)?;
-            }
-        }
-        Value::LongArray(longs) => {
-            write_seq_len::<F, W>(w, longs.len())?;
-            for &l in longs {
-                write_i64::<F, W>(w, l)?;
-            }
-        }
-        // Unreachable: `write_value` handles the two recursive variants itself.
-        Value::List(_) | Value::Compound(_) => {
-            return Err(Error::Other(String::from(
-                "internal error: recursive value routed to the leaf writer",
-            )));
-        }
+fn write_leaf_value<W: Wire>(out: &mut Vec<u8>, leaf: Leaf<'_>) -> Result<(), Error> {
+    match leaf {
+        Leaf::Byte(v) => put_num::<W, i8>(out, v),
+        Leaf::Short(v) => put_num::<W, i16>(out, v),
+        Leaf::Int(v) => put_num::<W, i32>(out, v),
+        Leaf::Long(v) => put_num::<W, i64>(out, v),
+        Leaf::Float(v) => put_num::<W, f32>(out, v),
+        Leaf::Double(v) => put_num::<W, f64>(out, v),
+        Leaf::ByteArray(bytes) => put_byte_array::<W>(out, bytes)?,
+        Leaf::String(s) => put_str::<W>(out, s)?,
+        Leaf::IntArray(ints) => put_num_array::<W, i32>(out, ints)?,
+        Leaf::LongArray(longs) => put_num_array::<W, i64>(out, longs)?,
     }
     Ok(())
 }
 
-/// Reads the *payload* of a [`Value`] whose tag byte (`ty`) has already been
-/// consumed by the caller.
-///
-/// `depth` is the number of containers already entered; it is checked against
-/// [`MAX_DEPTH`] before recursing, so a malicious stream of nested `List`s or
-/// `Compound`s yields [`Error::MaxDepthExceeded`] instead of overflowing the
-/// stack (which would abort the process).
-pub(crate) fn read_value<F: EndiannessImpl, R: Budget>(
-    r: &mut R,
-    ty: FieldType,
+pub(crate) fn read_value<W: Wire, I: Input>(
+    r: &mut Reader<I>,
+    tag: Tag,
     depth: usize,
 ) -> Result<Value, Error> {
-    // Only the two recursive arms live in this frame; everything else is
-    // delegated to `read_leaf_value`. Keeping the frame small matters: this
-    // function is one of the two frames per nesting level, and an unoptimised
-    // build would otherwise exhaust a default 2 MiB thread stack well before
-    // reaching `MAX_DEPTH`.
-    r.charge()?;
-    Ok(match ty {
-        FieldType::List => Value::List(read_list::<F, R>(r, depth)?),
-        FieldType::Compound => Value::Compound(read_compound::<F, R>(r, depth)?),
-        leaf => read_leaf_value::<F, R>(r, leaf)?,
+    Ok(match tag.kind() {
+        TagKind::End => return Err(unexpected_end()),
+        TagKind::Leaf(leaf) => read_leaf_value::<W, I>(r, leaf)?,
+        TagKind::List => Value::List(read_list::<W, I>(r, depth)?),
+        TagKind::Compound => Value::Compound(read_compound::<W, I>(r, depth)?),
     })
 }
 
-/// Reads a `TAG_List` body — element-type byte, length, then that many payloads
-/// of that one type — into a typed [`ValueList`].
-///
-/// # `TAG_End` element type
-///
-/// Legal at length 0 only, and that is [`ValueList::End`]: the empty list that
-/// names no element type. A *non-empty* `End` list has no payloads to read and
-/// is rejected as [`Error::UnexpectedEnd`], matching pmmp/NBT ("Unexpected
-/// non-empty list of `TAG_End`") and gophertunnel's `UnexpectedTagError`.
-///
-/// `depth` is checked once, before any element is read, so one `List` costs
-/// exactly one level whatever it holds.
-pub(crate) fn read_list<F: EndiannessImpl, R: Budget>(
-    r: &mut R,
-    depth: usize,
-) -> Result<ValueList, Error> {
-    r.enter(depth)?;
-    let elem = read_tag(r)?;
-    let len = read_seq_len::<F, R>(r)? as usize;
-    r.charge_n(len)?;
-    // Only the two recursive element types live in this frame; see `read_value`.
-    Ok(match elem {
-        FieldType::End => {
-            if len != 0 {
-                return Err(unexpected_end());
-            }
-            ValueList::End
+pub(crate) fn read_list<W: Wire, I: Input>(r: &mut Reader<I>, depth: usize) -> Result<List, Error> {
+    match start_list::<W, I>(r, depth)? {
+        Split::Leaf(list) => Ok(list),
+        Split::Container(mut root) => {
+            read_children::<W, I>(r, &mut root, depth)?;
+            Ok(root.finish())
         }
-        FieldType::List => {
-            let mut out = Vec::with_capacity(prealloc_cap::<ValueList>(len));
-            for _ in 0..len {
-                out.push(read_list::<F, R>(r, depth + 1)?);
-            }
-            ValueList::List(out)
-        }
-        FieldType::Compound => {
-            let mut out = Vec::with_capacity(prealloc_cap::<Compound>(len));
-            for _ in 0..len {
-                out.push(read_compound::<F, R>(r, depth + 1)?);
-            }
-            ValueList::Compound(out)
-        }
-        leaf => read_leaf_list::<F, R>(r, leaf, len)?,
-    })
-}
-
-/// Reads the elements of a list whose element type is not itself a container.
-/// Split out of [`read_list`] (and never inlined) so that recursive frame stays
-/// small; every loop caps its up-front reservation with [`prealloc_cap`], since
-/// `len` came straight off the wire.
-#[inline(never)]
-fn read_leaf_list<F: EndiannessImpl, R: Budget>(
-    r: &mut R,
-    elem: FieldType,
-    len: usize,
-) -> Result<ValueList, Error> {
-    /// Reads `len` elements of type `$elem` with `$read`, into the
-    /// `ValueList::$variant` they belong to. `$elem` is spelled out so the
-    /// up-front reservation can be capped by its *size*, not by a count.
-    macro_rules! collect {
-        ($variant:ident, $elem:ty, $read:expr) => {{
-            let mut out: Vec<$elem> = Vec::with_capacity(prealloc_cap::<$elem>(len));
-            for _ in 0..len {
-                out.push($read?);
-            }
-            ValueList::$variant(out)
-        }};
     }
-    Ok(match elem {
-        FieldType::Byte => collect!(Byte, i8, read_i8(r)),
-        FieldType::Short => collect!(Short, i16, read_i16::<F, R>(r)),
-        FieldType::Int => collect!(Int, i32, read_i32::<F, R>(r)),
-        FieldType::Long => collect!(Long, i64, read_i64::<F, R>(r)),
-        FieldType::Float => collect!(Float, f32, read_f32::<F, R>(r)),
-        FieldType::Double => collect!(Double, f64, read_f64::<F, R>(r)),
-        FieldType::ByteArray => collect!(ByteArray, Vec<u8>, read_byte_array::<F, R>(r)),
-        FieldType::String => collect!(
-            String,
-            bstr::BString,
-            read_str_payload::<F, R>(r).map(bstr::BString::from)
-        ),
-        FieldType::IntArray => collect!(IntArray, Vec<i32>, read_int_array::<F, R>(r)),
-        FieldType::LongArray => collect!(LongArray, Vec<i64>, read_long_array::<F, R>(r)),
-        // Unreachable: `read_list` handles `End` and the two recursive tags.
-        FieldType::End | FieldType::List | FieldType::Compound => {
-            return Err(Error::Other(String::from(
-                "internal error: recursive tag routed to the leaf list reader",
-            )));
-        }
-    })
 }
 
-/// Reads a `ByteArray` payload (length prefix + that many bytes).
-fn read_byte_array<F: EndiannessImpl, R: ReadBytesExt>(r: &mut R) -> Result<Vec<u8>, Error> {
-    let len = read_seq_len::<F, R>(r)? as usize;
-    read_exact_bounded(r, len)
-}
-
-/// Reads an `IntArray` payload (length prefix + that many ints).
-fn read_int_array<F: EndiannessImpl, R: ReadBytesExt>(r: &mut R) -> Result<Vec<i32>, Error> {
-    let len = read_seq_len::<F, R>(r)? as usize;
-    let mut out = Vec::with_capacity(prealloc_cap::<i32>(len));
-    for _ in 0..len {
-        out.push(read_i32::<F, R>(r)?);
-    }
-    Ok(out)
-}
-
-/// Reads a `LongArray` payload (length prefix + that many longs).
-fn read_long_array<F: EndiannessImpl, R: ReadBytesExt>(r: &mut R) -> Result<Vec<i64>, Error> {
-    let len = read_seq_len::<F, R>(r)? as usize;
-    let mut out = Vec::with_capacity(prealloc_cap::<i64>(len));
-    for _ in 0..len {
-        out.push(read_i64::<F, R>(r)?);
-    }
-    Ok(out)
-}
-
-/// Reads the payload of a non-recursive tag. Split out of [`read_value`] so the
-/// recursive frame stays small; `#[inline(never)]` keeps the split effective in
-/// unoptimised builds, where it matters most.
-#[inline(never)]
-fn read_leaf_value<F: EndiannessImpl, R: Budget>(r: &mut R, ty: FieldType) -> Result<Value, Error> {
-    Ok(match ty {
-        FieldType::End => return Err(unexpected_end()),
-        FieldType::Byte => Value::Byte(read_i8(r)?),
-        FieldType::Short => Value::Short(read_i16::<F, R>(r)?),
-        FieldType::Int => Value::Int(read_i32::<F, R>(r)?),
-        FieldType::Long => Value::Long(read_i64::<F, R>(r)?),
-        FieldType::Float => Value::Float(read_f32::<F, R>(r)?),
-        FieldType::Double => Value::Double(read_f64::<F, R>(r)?),
-        FieldType::ByteArray => Value::ByteArray(read_byte_array::<F, R>(r)?),
-        FieldType::String => Value::String(bstr::BString::from(read_str_payload::<F, R>(r)?)),
-        FieldType::IntArray => Value::IntArray(read_int_array::<F, R>(r)?),
-        FieldType::LongArray => Value::LongArray(read_long_array::<F, R>(r)?),
-        // Unreachable: `read_value` handles the two recursive tags itself.
-        FieldType::List | FieldType::Compound => {
-            return Err(Error::Other(String::from(
-                "internal error: recursive tag routed to the leaf reader",
-            )));
-        }
-    })
-}
-
-/// Reads a compound *body* (a sequence of `<tag><key><value>` entries ending in
-/// a `TAG_End`) into a [`Compound`], preserving on-disk key order under the
-/// default `preserve_order` feature.
-///
-/// # Duplicate keys
-///
-/// A key that has already been seen is **dropped**: the first occurrence wins
-/// and keeps its original position. Duplicate keys are a known corruption
-/// pattern in old world saves, and the first value is the one the rest of the
-/// document was written against, so first-wins is the recovery that preserves
-/// the document's internal consistency. (The naive implementation — inserting
-/// into a map — gives last-wins instead.) The dropped value is still fully
-/// parsed, so the stream stays in sync.
-pub(crate) fn read_compound<F: EndiannessImpl, R: Budget>(
-    r: &mut R,
+pub(crate) fn read_compound<W: Wire, I: Input>(
+    r: &mut Reader<I>,
     depth: usize,
 ) -> Result<Compound, Error> {
     r.enter(depth)?;
-    let mut map = Compound::new();
-    loop {
-        let ty = read_tag(r)?;
-        if ty == FieldType::End {
-            break;
+    let mut root = CompoundReading::open(r);
+    read_children::<W, I>(r, &mut root, depth)?;
+    Ok(root.finish(r))
+}
+
+type Reading = Container<ListReading, CompoundReading>;
+
+trait Parent {
+    fn next_child<W: Wire, I: Input>(
+        &mut self,
+        r: &mut Reader<I>,
+        depth: usize,
+    ) -> Result<Option<Reading>, Error>;
+
+    fn push<I>(&mut self, r: &mut Reader<I>, child: Container<List, Compound>);
+
+    fn take(&mut self) -> Option<Value>;
+}
+
+struct CompoundReading {
+    start: usize,
+    key: Key,
+    slot: Option<usize>,
+    map: Option<Compound>,
+}
+
+impl CompoundReading {
+    fn open<I>(r: &Reader<I>) -> Self {
+        CompoundReading {
+            start: r.pending.len(),
+            key: Key::new(),
+            slot: None,
+            map: None,
         }
-        let key = bstr::BString::from(read_str_payload::<F, R>(r)?);
-        // Recurse straight into `read_compound` for a nested compound instead of
-        // bouncing through `read_value`. A chain of nested compounds is the
-        // cheapest deep document an attacker can send, and this halves the
-        // number of stack frames it costs (one per level instead of two).
-        r.charge()?;
-        let value = match ty {
-            FieldType::Compound => Value::Compound(read_compound::<F, R>(r, depth + 1)?),
-            FieldType::List => Value::List(read_list::<F, R>(r, depth + 1)?),
-            leaf => read_leaf_value::<F, R>(r, leaf)?,
-        };
-        // First occurrence wins. `entry`/`or_insert` behaves identically on both
-        // `Compound` backings (`IndexMap` under `preserve_order`, `BTreeMap`
-        // otherwise) and keeps the first entry's position.
-        map.entry(key).or_insert(value);
     }
-    Ok(map)
+
+    fn find<I>(&self, r: &Reader<I>, key: &[u8]) -> Option<usize> {
+        match &self.map {
+            Some(map) => map.index_of(key),
+            None => r.pending[self.start..].iter().position(|(k, _)| k.is(key)),
+        }
+    }
+
+    fn put<I>(&mut self, r: &mut Reader<I>, slot: Option<usize>, key: Key, value: Value) {
+        match (&mut self.map, slot) {
+            (Some(map), Some(i)) => discard(std::mem::replace(map.value_at_mut(i), value)),
+            (Some(map), None) => {
+                map.push_unique(key, value);
+            }
+            (None, Some(i)) => {
+                discard(std::mem::replace(&mut r.pending[self.start + i].1, value));
+            }
+            (None, None) => {
+                r.pending.push((key, value));
+                if r.pending.len() - self.start > SMALL_MAX {
+                    self.map = Some(Compound::spill(r.pending.drain(self.start..)));
+                }
+            }
+        }
+    }
+
+    fn finish<I>(self, r: &mut Reader<I>) -> Compound {
+        match self.map {
+            Some(map) => map,
+            None => Compound::from_small(r.pending.drain(self.start..).collect()),
+        }
+    }
+}
+
+impl Parent for CompoundReading {
+    fn next_child<W: Wire, I: Input>(
+        &mut self,
+        r: &mut Reader<I>,
+        depth: usize,
+    ) -> Result<Option<Reading>, Error> {
+        loop {
+            let kind = r.read_tag()?.kind();
+            let at = r.position();
+            if matches!(kind, TagKind::End) {
+                return Ok(None);
+            }
+            let name = r.read_name::<W>()?;
+            let slot = self.find(r, &name);
+            r.admit_key(slot.is_some(), &name, at)?;
+            let child = match kind {
+                TagKind::Leaf(leaf) => {
+                    let value = read_leaf_value::<W, I>(r, leaf)?;
+                    self.put(r, slot, name, value);
+                    continue;
+                }
+                TagKind::List => match start_list::<W, I>(r, depth)? {
+                    Split::Leaf(list) => {
+                        self.put(r, slot, name, Value::List(list));
+                        continue;
+                    }
+                    Split::Container(list) => Container::List(list),
+                },
+                TagKind::Compound | TagKind::End => {
+                    r.enter(depth)?;
+                    Container::Compound(CompoundReading::open(r))
+                }
+            };
+            self.key = name;
+            self.slot = slot;
+            return Ok(Some(child));
+        }
+    }
+
+    fn push<I>(&mut self, r: &mut Reader<I>, child: Container<List, Compound>) {
+        let slot = self.slot.take();
+        let key = std::mem::take(&mut self.key);
+        self.put(r, slot, key, Value::from(child));
+    }
+
+    fn take(&mut self) -> Option<Value> {
+        self.map.take().map(Value::Compound)
+    }
+}
+
+enum ListReading {
+    Lists { items: Vec<List>, len: usize },
+    Compounds { items: Vec<Compound>, len: usize },
+}
+
+impl ListReading {
+    fn finish(self) -> List {
+        match self {
+            ListReading::Lists { items, .. } => List::List(items),
+            ListReading::Compounds { items, .. } => List::Compound(items),
+        }
+    }
+}
+
+impl Parent for ListReading {
+    fn next_child<W: Wire, I: Input>(
+        &mut self,
+        r: &mut Reader<I>,
+        depth: usize,
+    ) -> Result<Option<Reading>, Error> {
+        loop {
+            match self {
+                ListReading::Lists { items, len } if items.len() < *len => {
+                    match start_list::<W, I>(r, depth)? {
+                        Split::Leaf(list) => items.push(list),
+                        Split::Container(list) => return Ok(Some(Container::List(list))),
+                    }
+                }
+                ListReading::Compounds { items, len } if items.len() < *len => {
+                    r.enter(depth)?;
+                    return Ok(Some(Container::Compound(CompoundReading::open(r))));
+                }
+                ListReading::Lists { .. } | ListReading::Compounds { .. } => return Ok(None),
+            }
+        }
+    }
+
+    fn push<I>(&mut self, _: &mut Reader<I>, child: Container<List, Compound>) {
+        match (self, child) {
+            (ListReading::Lists { items, .. }, Container::List(list)) => items.push(list),
+            (ListReading::Compounds { items, .. }, Container::Compound(map)) => items.push(map),
+            _ => unreachable!("a list reads only children of its element tag"),
+        }
+    }
+
+    fn take(&mut self) -> Option<Value> {
+        Some(Value::List(match self {
+            ListReading::Lists { items, .. } => List::List(std::mem::take(items)),
+            ListReading::Compounds { items, .. } => List::Compound(std::mem::take(items)),
+        }))
+    }
+}
+
+impl Parent for Reading {
+    fn next_child<W: Wire, I: Input>(
+        &mut self,
+        r: &mut Reader<I>,
+        depth: usize,
+    ) -> Result<Option<Reading>, Error> {
+        match self {
+            Container::List(list) => list.next_child::<W, I>(r, depth),
+            Container::Compound(map) => map.next_child::<W, I>(r, depth),
+        }
+    }
+
+    fn push<I>(&mut self, r: &mut Reader<I>, child: Container<List, Compound>) {
+        match self {
+            Container::List(list) => list.push(r, child),
+            Container::Compound(map) => map.push(r, child),
+        }
+    }
+
+    fn take(&mut self) -> Option<Value> {
+        match self {
+            Container::List(list) => list.take(),
+            Container::Compound(map) => map.take(),
+        }
+    }
+}
+
+fn read_children<W: Wire, I: Input>(
+    r: &mut Reader<I>,
+    root: &mut impl Parent,
+    depth: usize,
+) -> Result<(), Error> {
+    let start = r.pending.len();
+    let mut stack = Vec::new();
+    let result = read_nested::<W, I>(r, root, &mut stack, depth);
+    if result.is_err() {
+        let mut unfinished: Vec<Value> = r.pending.drain(start..).map(|(_, v)| v).collect();
+        unfinished.extend(stack.iter_mut().filter_map(Parent::take));
+        unfinished.extend(root.take());
+        drop_iterative(unfinished);
+    }
+    result
+}
+
+fn read_nested<W: Wire, I: Input>(
+    r: &mut Reader<I>,
+    root: &mut impl Parent,
+    stack: &mut Vec<Reading>,
+    depth: usize,
+) -> Result<(), Error> {
+    loop {
+        let level = depth + stack.len() + 1;
+        let child = match stack.last_mut() {
+            Some(top) => top.next_child::<W, I>(r, level)?,
+            None => root.next_child::<W, I>(r, level)?,
+        };
+        if let Some(child) = child {
+            stack.push(child);
+            continue;
+        }
+        let Some(done) = stack.pop() else {
+            return Ok(());
+        };
+        let done = match done {
+            Container::List(list) => Container::List(list.finish()),
+            Container::Compound(map) => Container::Compound(map.finish(r)),
+        };
+        match stack.last_mut() {
+            Some(parent) => parent.push(r, done),
+            None => root.push(r, done),
+        }
+    }
+}
+
+fn start_list<W: Wire, I: Input>(
+    r: &mut Reader<I>,
+    depth: usize,
+) -> Result<Split<List, ListReading>, Error> {
+    r.enter(depth)?;
+    let elem = r.read_tag()?;
+    let len = r.read_len::<W>(elem)?;
+    Ok(match elem.kind() {
+        TagKind::End if len != 0 => return Err(unexpected_end()),
+        TagKind::End => Split::Leaf(List::End),
+        TagKind::Leaf(leaf) => Split::Leaf(read_leaf_list::<W, I>(r, leaf, len)?),
+        TagKind::List => {
+            r.charge_n(len, size_of::<List>())?;
+            let items = Vec::with_capacity(r.prealloc(len));
+            Split::Container(ListReading::Lists { items, len })
+        }
+        TagKind::Compound => {
+            r.charge_n(len, size_of::<Compound>())?;
+            let items = Vec::with_capacity(r.prealloc(len));
+            Split::Container(ListReading::Compounds { items, len })
+        }
+    })
+}
+
+fn read_leaf_list<W: Wire, I: Input>(
+    r: &mut Reader<I>,
+    leaf: LeafTag,
+    len: usize,
+) -> Result<List, Error> {
+    macro_rules! collect {
+        ($variant:ident, $elem:ty, $read:expr) => {{
+            r.charge_n(len, size_of::<$elem>())?;
+            let mut out: Vec<$elem> = Vec::with_capacity(r.prealloc(len));
+            for _ in 0..len {
+                out.push($read?);
+            }
+            List::$variant(out)
+        }};
+    }
+    Ok(match leaf {
+        LeafTag::Byte => List::Byte(r.read_nums::<W, i8>(len)?),
+        LeafTag::Short => List::Short(r.read_nums::<W, i16>(len)?),
+        LeafTag::Int => List::Int(r.read_nums::<W, i32>(len)?),
+        LeafTag::Long => List::Long(r.read_nums::<W, i64>(len)?),
+        LeafTag::Float => List::Float(r.read_nums::<W, f32>(len)?),
+        LeafTag::Double => List::Double(r.read_nums::<W, f64>(len)?),
+        LeafTag::ByteArray => collect!(ByteArray, Vec<u8>, r.read_byte_array::<W>()),
+        LeafTag::String => collect!(String, BString, r.read_str::<W>().map(BString::from)),
+        LeafTag::IntArray => collect!(IntArray, Vec<i32>, r.read_int_array::<W>()),
+        LeafTag::LongArray => collect!(LongArray, Vec<i64>, r.read_long_array::<W>()),
+    })
+}
+
+fn read_leaf_value<W: Wire, I: Input>(r: &mut Reader<I>, leaf: LeafTag) -> Result<Value, Error> {
+    Ok(match leaf {
+        LeafTag::Byte => Value::Byte(r.read_num::<W, i8>()?),
+        LeafTag::Short => Value::Short(r.read_num::<W, i16>()?),
+        LeafTag::Int => Value::Int(r.read_num::<W, i32>()?),
+        LeafTag::Long => Value::Long(r.read_num::<W, i64>()?),
+        LeafTag::Float => Value::Float(r.read_num::<W, f32>()?),
+        LeafTag::Double => Value::Double(r.read_num::<W, f64>()?),
+        LeafTag::ByteArray => Value::ByteArray(r.read_byte_array::<W>()?),
+        LeafTag::String => Value::String(BString::from(r.read_str::<W>()?)),
+        LeafTag::IntArray => Value::IntArray(r.read_int_array::<W>()?),
+        LeafTag::LongArray => Value::LongArray(r.read_long_array::<W>()?),
+    })
 }

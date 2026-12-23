@@ -1,89 +1,34 @@
 [package]
 name = "nbt"
-description = "A high-performance, ergonomic, pure Rust implementation of the Named Binary Tag format"
+description = "Named Binary Tag (NBT) for Minecraft Java and Bedrock, with SNBT, serde and facet support"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.92"
-authors = ["Ruben Adema", "theaddonn <theaddonn@gmail.com>"]
+authors = ["OmniacDev", "Lucy <theaddonn@gmail.com>", "Ruben Adema"]
 repository = "https://github.com/bedrock-crustaceans/nbt"
+documentation = "https://docs.rs/nbt"
 license = "Apache-2.0"
+readme = "README.md"
+keywords = ["nbt", "minecraft", "bedrock", "snbt", "serde"]
+categories = ["encoding", "parser-implementations", "game-development"]
+include = ["/build.rs", "/src", "/examples", "/README.md", "/MIGRATING.md", "/LICENSE", "/NOTICE"]
 
 [package.metadata.docs.rs]
 all-features = true
 
 [features]
-error-context = []
-nbt = []
+default = ["snbt", "java", "bedrock"]
+big-endian = []
+little-endian = []
+network-little-endian = []
+network-big-endian = []
+java = ["big-endian", "network-big-endian"]
+bedrock = ["little-endian", "network-little-endian"]
 snbt = []
-# Preserve compound key insertion order by backing `Value::Compound` with an
-# `IndexMap` instead of a (sorted) `BTreeMap`. On by default because NBT files
-# carry meaningful key order (required for byte-identical round-trips); disable
-# via `--no-default-features` to drop the `indexmap` dependency.
-preserve_order = ["dep:indexmap", "facet/indexmap", "facet-core/indexmap"]
-default = ["nbt", "snbt", "preserve_order"]
+sip-hash = []
 
 [dependencies]
-facet = { version = "0.50.0-rc.7", features = ["bstr"] }
-facet-reflect = { version = "0.50.0-rc.7" }
-facet-core = { version = "0.50.0-rc.7", features = ["bstr"] }
-paste = "1.0.15"
-thiserror = "2.0.21"
-byteorder = "1.5.1"
-integer-encoding = "4.1.0"
 bstr = { version = "1.14.0", default-features = false, features = ["std"] }
-indexmap = { version = "2.15.0", optional = true }
-
-# Every example exercises the binary NBT codec, so they all require the `nbt`
-# feature (skipped under `--no-default-features`); `snbt` additionally needs the
-# textual codec. The one exception is `value_conversion`: `to_value`/`from_value`
-# never touch the wire format, so it builds and runs with no features at all and
-# carries no `required-features`.
-[[example]]
-name = "value_conversion"
-
-[[example]]
-name = "hello_world"
-required-features = ["nbt"]
-
-[[example]]
-name = "structs"
-required-features = ["nbt"]
-
-[[example]]
-name = "endianness"
-required-features = ["nbt"]
-
-[[example]]
-name = "value"
-required-features = ["nbt"]
-
-[[example]]
-name = "named_root"
-required-features = ["nbt"]
-
-[[example]]
-name = "non_utf8"
-required-features = ["nbt"]
-
-[[example]]
-name = "unknown_fields"
-required-features = ["nbt"]
-
-[[example]]
-name = "errors"
-required-features = ["nbt"]
-
-[[example]]
-name = "snbt"
-required-features = ["nbt", "snbt"]
-
-[[example]]
-name = "server_dat"
-required-features = ["nbt"]
-
-[[example]]
-name = "in_writer"
-required-features = ["nbt"]
-
-[dev-dependencies]
-proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+indexmap = "2.15.0"
+smallvec = { version = "1.16.6", features = ["union", "const_generics"] }
+foldhash = { version = "0.2.0", default-features = false }
