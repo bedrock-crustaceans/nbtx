@@ -1,0 +1,38 @@
+[package]
+name = "nbt-benches"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+nbt = { path = "..", features = ["facet", "serde"] }
+facet = "=0.50.0-rc.7"
+serde = { version = "1.0.230", features = ["derive"] }
+fastnbt = "2.6.3"
+valence_nbt = { version = "0.8.0", features = ["binary"] }
+hematite = { package = "hematite-nbt", version = "0.5.2" }
+quartz_nbt = { version = "0.2.9", features = ["serde"] }
+crab_nbt = "0.2.11"
+graphite_binary = "0.1.0"
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+flate2 = "1.1.11"
+bytes = "1"
+simdnbt = { version = "0.11.0", optional = true }
+azalea-nbt = { version = "0.8.0", optional = true }
+
+[features]
+nightly = ["dep:simdnbt", "dep:azalea-nbt"]
+
+[[bench]]
+name = "java"
+harness = false
+
+[[bench]]
+name = "typed"
+harness = false
+
+[[bench]]
+name = "bedrock"
+harness = false
