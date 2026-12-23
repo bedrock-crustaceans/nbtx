@@ -25,10 +25,15 @@ network-big-endian = []
 java = ["big-endian", "network-big-endian"]
 bedrock = ["little-endian", "network-little-endian"]
 snbt = []
+facet = ["dep:facet", "dep:facet-core", "dep:facet-reflect", "dep:hashbrown"]
 sip-hash = []
 
 [dependencies]
+facet = { version = "=0.50.0-rc.7", features = ["bstr", "indexmap"], optional = true }
+facet-reflect = { version = "=0.50.0-rc.7", optional = true }
+facet-core = { version = "=0.50.0-rc.7", features = ["bstr", "indexmap"], optional = true }
 bstr = { version = "1.14.0", default-features = false, features = ["std"] }
 indexmap = "2.15.0"
 smallvec = { version = "1.16.6", features = ["union", "const_generics"] }
+hashbrown = { version = "0.17.2", default-features = false, optional = true }
 foldhash = { version = "0.2.0", default-features = false }

@@ -192,6 +192,9 @@ mod clone;
 pub mod compound;
 mod document;
 mod error;
+#[cfg(feature = "facet")]
+#[cfg_attr(docsrs, doc(cfg(feature = "facet")))]
+pub mod facet;
 mod key;
 pub mod list;
 mod named;
