@@ -8,28 +8,31 @@ edition = "2024"
 cargo-fuzz = true
 
 [dependencies]
-libfuzzer-sys = "0.4.13"
+libfuzzer-sys = "0.4"
+facet = "=0.50.0-rc.7"
+serde = { version = "1.0.230", features = ["derive"] }
 
 [dependencies.nbt]
 path = ".."
+features = ["facet", "serde"]
 
 [[bin]]
-name = "nbt_le"
-path = "fuzz_targets/nbt_le.rs"
+name = "binary"
+path = "fuzz_targets/binary.rs"
 test = false
 doc = false
 bench = false
 
 [[bin]]
-name = "nbt_be"
-path = "fuzz_targets/nbt_be.rs"
+name = "snbt"
+path = "fuzz_targets/snbt.rs"
 test = false
 doc = false
 bench = false
 
 [[bin]]
-name = "nbt_var"
-path = "fuzz_targets/nbt_var.rs"
+name = "serde"
+path = "fuzz_targets/serde.rs"
 test = false
 doc = false
 bench = false
