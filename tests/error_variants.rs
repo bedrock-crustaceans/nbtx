@@ -1,4 +1,4 @@
-//! One test per [`nbtx::Error`] variant, plus the public accessors each one
+//! One test per [`nbt::Error`] variant, plus the public accessors each one
 //! carries.
 //!
 //! Elsewhere a failing decode is usually asserted with `is_err()`, which cannot
@@ -17,15 +17,15 @@
 //! were removed from the enum in 4.0 rather than given a synthetic construction
 //! site.
 
-use nbtx::Error;
+use nbt::Error;
 
 #[cfg(any(feature = "nbt", feature = "snbt"))]
-use nbtx::Value;
+use nbt::Value;
 
 #[cfg(feature = "nbt")]
 use bstr::BString;
 #[cfg(feature = "nbt")]
-use nbtx::{Compound, from_be_bytes, from_le_bytes, from_varint_bytes, to_be_bytes, to_le_bytes};
+use nbt::{Compound, from_be_bytes, from_le_bytes, from_varint_bytes, to_be_bytes, to_le_bytes};
 
 #[cfg(feature = "nbt")]
 fn hex(s: &str) -> Vec<u8> {
@@ -131,13 +131,13 @@ fn unknown_field_names_the_key_the_container_and_the_opt_out() {
 fn string_too_long_reports_the_length_and_the_limit() {
     let doc = comp(&[(
         "s",
-        Value::String(BString::from(vec![b'a'; nbtx::MAX_STRING_LEN + 1])),
+        Value::String(BString::from(vec![b'a'; nbt::MAX_STRING_LEN + 1])),
     )]);
     let err = to_be_bytes(&doc).expect_err("must reject");
     match err {
         Error::StringLengthExceeded(e) => {
-            assert_eq!(e.len(), nbtx::MAX_STRING_LEN + 1);
-            assert_eq!(e.max(), nbtx::MAX_STRING_LEN);
+            assert_eq!(e.len(), nbt::MAX_STRING_LEN + 1);
+            assert_eq!(e.max(), nbt::MAX_STRING_LEN);
             assert!(!e.is_empty());
         }
         other => panic!("expected StringLengthExceeded, got {other:?}"),
@@ -156,8 +156,8 @@ fn string_too_long_is_raised_on_the_varint_read_path() {
     let err = from_varint_bytes::<Value>(&mut bytes.as_slice()).expect_err("must reject");
     match err {
         Error::StringLengthExceeded(e) => {
-            assert_eq!(e.len(), nbtx::MAX_STRING_LEN + 1);
-            assert_eq!(e.max(), nbtx::MAX_STRING_LEN);
+            assert_eq!(e.len(), nbt::MAX_STRING_LEN + 1);
+            assert_eq!(e.max(), nbt::MAX_STRING_LEN);
         }
         other => panic!("expected StringLengthExceeded, got {other:?}"),
     }
@@ -196,12 +196,12 @@ fn invalid_varint_reports_the_width_it_was_bounded_to() {
 #[test]
 fn max_depth_exceeded_reports_the_limit_it_hit() {
     let mut bytes = hex("0a0000");
-    for _ in 0..nbtx::MAX_DEPTH + 5 {
+    for _ in 0..nbt::MAX_DEPTH + 5 {
         bytes.extend(hex("0a010061"));
     }
-    bytes.extend(std::iter::repeat_n(0x00u8, nbtx::MAX_DEPTH + 6));
+    bytes.extend(std::iter::repeat_n(0x00u8, nbt::MAX_DEPTH + 6));
     match from_le_bytes::<Value>(&mut bytes.as_slice()).expect_err("must reject") {
-        Error::MaxDepthExceeded(e) => assert_eq!(e.max(), nbtx::MAX_DEPTH),
+        Error::MaxDepthExceeded(e) => assert_eq!(e.max(), nbt::MAX_DEPTH),
         other => panic!("expected MaxDepthExceeded, got {other:?}"),
     }
 }
@@ -244,8 +244,8 @@ fn unexpected_type_reports_both_the_expected_and_the_found_tag() {
     let bytes = to_be_bytes(&doc).unwrap();
     match from_be_bytes::<S>(&mut bytes.as_slice()).expect_err("must reject") {
         Error::UnexpectedType(e) => {
-            assert_eq!(e.expected(), nbtx::FieldType::Int);
-            assert_eq!(e.found(), nbtx::FieldType::Long);
+            assert_eq!(e.expected(), nbt::FieldType::Int);
+            assert_eq!(e.found(), nbt::FieldType::Long);
         }
         other => panic!("expected UnexpectedType, got {other:?}"),
     }
@@ -263,8 +263,8 @@ fn unexpected_type_at_the_root_names_the_container_tag() {
     let scalar = to_be_bytes(&Value::Int(1)).unwrap();
     match from_be_bytes::<S>(&mut scalar.as_slice()).expect_err("must reject") {
         Error::UnexpectedType(e) => {
-            assert_eq!(e.expected(), nbtx::FieldType::Compound);
-            assert_eq!(e.found(), nbtx::FieldType::Int);
+            assert_eq!(e.expected(), nbt::FieldType::Compound);
+            assert_eq!(e.found(), nbt::FieldType::Int);
         }
         other => panic!("expected UnexpectedType, got {other:?}"),
     }
@@ -272,8 +272,8 @@ fn unexpected_type_at_the_root_names_the_container_tag() {
     let compound = to_be_bytes(&comp(&[("a", Value::Int(1))])).unwrap();
     match from_be_bytes::<i32>(&mut compound.as_slice()).expect_err("must reject") {
         Error::UnexpectedType(e) => {
-            assert_eq!(e.expected(), nbtx::FieldType::Int);
-            assert_eq!(e.found(), nbtx::FieldType::Compound);
+            assert_eq!(e.expected(), nbt::FieldType::Int);
+            assert_eq!(e.found(), nbt::FieldType::Compound);
         }
         other => panic!("expected UnexpectedType, got {other:?}"),
     }
@@ -285,10 +285,10 @@ fn unexpected_type_at_the_root_names_the_container_tag() {
 #[test]
 fn heterogeneous_list_names_the_expected_and_offending_tags() {
     let mixed = vec![Value::Byte(1), Value::Byte(2), Value::Int(3)];
-    match nbtx::ValueList::try_from(mixed).expect_err("must reject") {
+    match nbt::ValueList::try_from(mixed).expect_err("must reject") {
         Error::HeterogeneousList { expected, found } => {
-            assert_eq!(expected, nbtx::FieldType::Byte);
-            assert_eq!(found, nbtx::FieldType::Int);
+            assert_eq!(expected, nbt::FieldType::Byte);
+            assert_eq!(found, nbt::FieldType::Int);
         }
         other => panic!("expected HeterogeneousList, got {other:?}"),
     }
@@ -302,7 +302,7 @@ fn heterogeneous_list_names_the_expected_and_offending_tags() {
 #[test]
 fn unsupported_describes_the_operation_it_refused() {
     #[derive(facet::Facet, Debug)]
-    #[facet(nbtx::variant_as(str))]
+    #[facet(nbt::variant_as(str))]
     #[repr(u8)]
     #[allow(dead_code)]
     enum WithData {
@@ -341,7 +341,7 @@ fn unsupported_for_a_scalar_with_no_nbt_tag() {
     }
 }
 
-/// `Error::Other` is the catch-all for failures raised below nbtx — a UTF-8
+/// `Error::Other` is the catch-all for failures raised below nbt — a UTF-8
 /// violation from `String::from_utf8`, or a facet reflection error. Both are
 /// reachable from ordinary input, so both are pinned here.
 #[cfg(feature = "nbt")]
@@ -360,7 +360,7 @@ fn other_wraps_utf8_and_reflection_failures() {
     }
 
     // A required field that the document does not supply is reported by facet's
-    // `Partial::build`, which nbtx surfaces as `Other`.
+    // `Partial::build`, which nbt surfaces as `Other`.
     #[derive(facet::Facet, Debug)]
     struct T {
         a: i32,
@@ -397,7 +397,7 @@ fn the_utf8_failure_has_a_bstring_escape_hatch() {
 #[cfg(feature = "snbt")]
 #[test]
 fn unexpected_symbol_reports_what_it_found_and_wanted() {
-    match nbtx::from_string::<Value>("{a 1}").expect_err("a missing colon must be rejected") {
+    match nbt::from_string::<Value>("{a 1}").expect_err("a missing colon must be rejected") {
         Error::UnexpectedSymbol(e) => {
             assert_eq!(e.found(), '1');
             assert_eq!(e.expected(), Some(':'));
@@ -406,7 +406,7 @@ fn unexpected_symbol_reports_what_it_found_and_wanted() {
     }
 
     // Where any of several characters would have been valid, `expected` is None.
-    match nbtx::from_string::<Value>("{a:1 2}").expect_err("a missing separator must be rejected") {
+    match nbt::from_string::<Value>("{a:1 2}").expect_err("a missing separator must be rejected") {
         Error::UnexpectedSymbol(e) => assert_eq!(e.expected(), None),
         other => panic!("expected UnexpectedSymbol, got {other:?}"),
     }
@@ -419,11 +419,11 @@ fn unexpected_symbol_reports_what_it_found_and_wanted() {
 fn parse_int_error_wraps_the_std_error() {
     use std::num::IntErrorKind;
 
-    match nbtx::from_string::<Value>("{a:128b}").expect_err("128 does not fit an i8") {
+    match nbt::from_string::<Value>("{a:128b}").expect_err("128 does not fit an i8") {
         Error::ParseIntError(e) => assert_eq!(e.error().kind(), &IntErrorKind::PosOverflow),
         other => panic!("expected ParseIntError, got {other:?}"),
     }
-    match nbtx::from_string::<Value>("{a:1.5b}").expect_err("1.5 is not an integer") {
+    match nbt::from_string::<Value>("{a:1.5b}").expect_err("1.5 is not an integer") {
         Error::ParseIntError(e) => assert_eq!(e.error().kind(), &IntErrorKind::InvalidDigit),
         other => panic!("expected ParseIntError, got {other:?}"),
     }
@@ -434,7 +434,7 @@ fn parse_int_error_wraps_the_std_error() {
 #[cfg(feature = "snbt")]
 #[test]
 fn parse_float_error_wraps_the_std_error() {
-    match nbtx::from_string::<Value>("{a:1.2.3f}").expect_err("1.2.3 is not a float") {
+    match nbt::from_string::<Value>("{a:1.2.3f}").expect_err("1.2.3 is not a float") {
         Error::ParseFloatError(e) => assert!(!e.error().to_string().is_empty()),
         other => panic!("expected ParseFloatError, got {other:?}"),
     }
@@ -446,7 +446,7 @@ fn parse_float_error_wraps_the_std_error() {
 #[test]
 fn unexpected_eof_for_truncated_snbt() {
     for input in ["{a:", "{", "\"unterminated", "[1,"] {
-        let err = nbtx::from_string::<Value>(input).expect_err("must reject {input}");
+        let err = nbt::from_string::<Value>(input).expect_err("must reject {input}");
         assert!(matches!(err, Error::UnexpectedEof(_)), "{input:?}: {err:?}");
     }
 }
@@ -457,8 +457,8 @@ fn unexpected_eof_for_truncated_snbt() {
 #[test]
 fn max_depth_exceeded_is_the_same_variant_in_snbt() {
     let input = format!("{}1{}", "{a:".repeat(1000), "}".repeat(1000));
-    match nbtx::from_string::<Value>(&input).expect_err("must reject") {
-        Error::MaxDepthExceeded(e) => assert_eq!(e.max(), nbtx::MAX_DEPTH),
+    match nbt::from_string::<Value>(&input).expect_err("must reject") {
+        Error::MaxDepthExceeded(e) => assert_eq!(e.max(), nbt::MAX_DEPTH),
         other => panic!("expected MaxDepthExceeded, got {other:?}"),
     }
 }
@@ -473,11 +473,11 @@ fn missing_variant_as_names_the_enum_and_the_attribute() {
     enum Undeclared {
         Survival,
     }
-    match nbtx::to_value(&Undeclared::Survival).expect_err("an undeclared enum must be refused") {
+    match nbt::to_value(&Undeclared::Survival).expect_err("an undeclared enum must be refused") {
         Error::MissingVariantAs(e) => {
             assert_eq!(e.container(), "Undeclared");
             let msg = e.to_string();
-            assert!(msg.contains("nbtx::variant_as"), "{msg}");
+            assert!(msg.contains("nbt::variant_as"), "{msg}");
         }
         other => panic!("expected MissingVariantAs, got {other:?}"),
     }
@@ -488,12 +488,12 @@ fn missing_variant_as_names_the_enum_and_the_attribute() {
 #[test]
 fn discriminant_out_of_range_reports_the_variant_and_the_width() {
     #[derive(facet::Facet, Debug)]
-    #[facet(nbtx::variant_as(i8))]
+    #[facet(nbt::variant_as(i8))]
     #[repr(i16)]
     enum TooWide {
         Big = 1000,
     }
-    match nbtx::to_value(&TooWide::Big).expect_err("a discriminant that does not fit is refused") {
+    match nbt::to_value(&TooWide::Big).expect_err("a discriminant that does not fit is refused") {
         Error::DiscriminantOutOfRange(e) => {
             assert_eq!(e.container(), "TooWide");
             assert_eq!(e.variant(), "Big");
@@ -514,8 +514,8 @@ fn errors_display_and_implement_the_std_error_trait() {
     let errors: Vec<Error> = vec![
         Error::Other(String::from("boom")),
         Error::HeterogeneousList {
-            expected: nbtx::FieldType::Byte,
-            found: nbtx::FieldType::Int,
+            expected: nbt::FieldType::Byte,
+            found: nbt::FieldType::Int,
         },
     ];
     for e in errors {
@@ -533,8 +533,8 @@ fn errors_display_and_implement_the_std_error_trait() {
 #[test]
 fn heterogeneous_list_message_names_both_tags() {
     let e = Error::HeterogeneousList {
-        expected: nbtx::FieldType::ByteArray,
-        found: nbtx::FieldType::LongArray,
+        expected: nbt::FieldType::ByteArray,
+        found: nbt::FieldType::LongArray,
     };
     let msg = e.to_string();
     assert!(msg.contains("byte array"), "{msg}");
@@ -568,12 +568,12 @@ fn error_context_accessors_are_available_under_the_feature() {
     }
 }
 
-/// `nbtx::Result<T>` is the crate's alias, and it must be usable as an ordinary
+/// `nbt::Result<T>` is the crate's alias, and it must be usable as an ordinary
 /// `Result` in a `?` chain — the reason it is exported at all.
 #[cfg(feature = "nbt")]
 #[test]
 fn the_result_alias_composes_with_the_question_mark_operator() {
-    fn roundtrip(v: &Value) -> nbtx::Result<Value> {
+    fn roundtrip(v: &Value) -> nbt::Result<Value> {
         let bytes = to_be_bytes(v)?;
         from_be_bytes(&mut bytes.as_slice())
     }

@@ -8,12 +8,12 @@
 //! to hold. A decoder that assumes UTF-8 either errors on those files or, worse,
 //! replaces the offending bytes and silently corrupts them on the way back out.
 //!
-//! nbtx's answer is [`bstr::BString`]: a `Vec<u8>` that prints like a string.
+//! nbt's answer is [`bstr::BString`]: a `Vec<u8>` that prints like a string.
 //! Use it wherever a payload might not be text.
 
 use bstr::{BStr, BString};
 use facet::Facet;
-use nbtx::{Compound, Value};
+use nbt::{Compound, Value};
 
 /// The same NBT document decoded two ways. Both structs have one `String`-tag
 /// field; only the `BString` one can hold arbitrary bytes.
@@ -27,30 +27,30 @@ struct Lossy {
     label: String,
 }
 
-fn main() -> Result<(), nbtx::Error> {
+fn main() -> Result<(), nbt::Error> {
     // A lone 0xFF is not valid UTF-8 in any position. Minecraft's section sign
     // (0xC2 0xA7 in UTF-8) is often written as the bare byte 0xA7 by older
     // tools, which produces exactly this situation.
     let raw = BString::from(vec![0xff, 0xfe, b'h', b'i', 0xa7, b'6']);
 
     let original = Lossless { label: raw.clone() };
-    let bytes = nbtx::to_be_bytes(&original)?;
+    let bytes = nbt::to_be_bytes(&original)?;
     println!("wrote a `BString` field of {} raw bytes:", raw.len());
     println!("  {raw:?}");
     println!("  as NBT: {}", hex(&bytes));
 
     // Round-tripping through `BString` returns the same bytes, untouched.
-    let back: Lossless = nbtx::from_be_bytes(&mut bytes.as_slice())?;
+    let back: Lossless = nbt::from_be_bytes(&mut bytes.as_slice())?;
     assert_eq!(back, original);
     println!(
         "  read back through `BString`: {:?} (identical)",
         back.label
     );
 
-    // The same bytes into a `String` field fail — deliberately. nbtx will not
+    // The same bytes into a `String` field fail — deliberately. nbt will not
     // guess a replacement, because a lossy decode that then re-encodes is how
     // files get quietly damaged.
-    match nbtx::from_be_bytes::<Lossy>(&mut bytes.as_slice()) {
+    match nbt::from_be_bytes::<Lossy>(&mut bytes.as_slice()) {
         Ok(value) => unreachable!("`String` must not accept invalid UTF-8: {value:?}"),
         Err(err) => println!("  read back through `String`: {err}"),
     }
@@ -58,7 +58,7 @@ fn main() -> Result<(), nbtx::Error> {
     // A `BString` field is a `String` tag (8), *not* a `ByteArray` (7). That
     // distinction matters for interoperability: a reader expecting a name will
     // look for tag 8. If you actually want a byte array, use `Vec<u8>`.
-    let inspect: Value = nbtx::from_be_bytes(&mut bytes.as_slice())?;
+    let inspect: Value = nbt::from_be_bytes(&mut bytes.as_slice())?;
     let label = &inspect.as_compound().expect("a compound")[BStr::new("label")];
     println!(
         "  the tag written was {} (String), not 7 (ByteArray)",
@@ -74,8 +74,8 @@ fn main() -> Result<(), nbtx::Error> {
         // and files with non-UTF-8 keys exist.
         (BString::from(vec![0xff, b'k', b'e', b'y']), Value::Byte(1)),
     ]));
-    let encoded = nbtx::to_be_bytes(&dynamic)?;
-    let decoded: Value = nbtx::from_be_bytes(&mut encoded.as_slice())?;
+    let encoded = nbt::to_be_bytes(&dynamic)?;
+    let decoded: Value = nbt::from_be_bytes(&mut encoded.as_slice())?;
     assert_eq!(decoded, dynamic);
     for (key, value) in decoded.as_compound().expect("a compound") {
         println!("  key {key:?} -> {value:?}");

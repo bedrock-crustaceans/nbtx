@@ -13,7 +13,7 @@ use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 
 use byteorder::{BigEndian, LittleEndian, ReadBytesExt, WriteBytesExt};
 use facet::Facet;
-use nbtx::{Serializer, VarintEndian};
+use nbt::{Serializer, VarintEndian};
 
 /// A made-up packet: a fixed header, one NBT payload, then a trailer.
 #[derive(Facet, Debug, PartialEq)]
@@ -41,7 +41,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `to_*_bytes_in` appends to a writer you already own instead of returning
     // a fresh `Vec`, which avoids a copy and lets NBT sit anywhere in a buffer.
     // Bedrock's on-disk variant is little-endian, so that is the one used here.
-    nbtx::to_le_bytes_in(&mut packet, &update)?;
+    nbt::to_le_bytes_in(&mut packet, &update)?;
     let nbt_end = packet.len();
 
     packet.write_all(b"<trailer>")?;
@@ -56,7 +56,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut cursor = Cursor::new(packet.as_slice());
     let kind = cursor.read_u8()?;
     let sequence = cursor.read_u16::<LittleEndian>()?;
-    let decoded: BlockUpdate = nbtx::from_le_bytes(&mut cursor)?;
+    let decoded: BlockUpdate = nbt::from_le_bytes(&mut cursor)?;
     println!("\nread header: kind {kind:#04x}, sequence {sequence:#06x}");
     println!("read NBT:    {decoded:?}");
     println!(
@@ -75,7 +75,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // each one ends where its root tag ends.
     let mut stream = Vec::new();
     for i in 0..3 {
-        nbtx::to_le_bytes_in(
+        nbt::to_le_bytes_in(
             &mut stream,
             &BlockUpdate {
                 block: format!("minecraft:block_{i}"),
@@ -88,7 +88,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut reader = Cursor::new(stream.as_slice());
     println!("\nthree back-to-back documents in {} bytes:", stream.len());
     while reader.position() < stream.len() as u64 {
-        let one: BlockUpdate = nbtx::from_le_bytes(&mut reader)?;
+        let one: BlockUpdate = nbt::from_le_bytes(&mut reader)?;
         println!("  at byte {:>3}: {}", reader.position(), one.block);
     }
 
@@ -103,7 +103,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "\nvia `Serializer<_, VarintEndian>`: {} bytes",
         varint.len()
     );
-    let back: BlockUpdate = nbtx::from_varint_bytes(&mut varint.as_slice())?;
+    let back: BlockUpdate = nbt::from_varint_bytes(&mut varint.as_slice())?;
     assert_eq!(back, update);
 
     // Any `Write` works, not just a `Vec` — a file, a socket, a compressor.
@@ -112,7 +112,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // exactly there.
     let mut file = Cursor::new(vec![0_u8; 64]);
     file.seek(SeekFrom::Start(16))?;
-    nbtx::to_bytes_in::<BigEndian>(&mut file, &nbtx::Value::Int(7))?;
+    nbt::to_bytes_in::<BigEndian>(&mut file, &nbt::Value::Int(7))?;
     let written = file.position() as usize - 16;
     println!("wrote {written} bytes at offset 16 of a seekable target");
 

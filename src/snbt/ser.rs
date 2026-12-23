@@ -13,7 +13,7 @@
 //!   element type, so every empty list is just `[]`)
 //! * struct/map/`Compound` → `{k:v,..}`
 //! * a unit enum variant → whatever its mandatory
-//!   `#[facet(nbtx::variant_as(<mode>))]` declares: its (rename-aware) name as a
+//!   `#[facet(nbt::variant_as(<mode>))]` declares: its (rename-aware) name as a
 //!   quoted string, or its discriminant as an integer literal carrying the
 //!   suffix of the tag that would hold it (`2b`, `2s`, `2`, `2l`)
 
@@ -319,7 +319,7 @@ fn render(out: &mut String, peek: Peek, depth: usize) -> Result<(), Error> {
 }
 
 /// Renders a unit enum variant in whichever form its mandatory
-/// `#[facet(nbtx::variant_as(...))]` declared.
+/// `#[facet(nbt::variant_as(...))]` declared.
 ///
 /// `str` mode writes the variant's (rename-aware) name as a quoted string; an
 /// integer mode writes its discriminant with the type suffix of the tag that

@@ -1,6 +1,6 @@
 //! The public entry points themselves: the `_in` writer functions, the
-//! [`nbtx::Serializer`] types, the generic `to_bytes`/`from_bytes`, and
-//! [`nbtx::Named`]'s inherent methods.
+//! [`nbt::Serializer`] types, the generic `to_bytes`/`from_bytes`, and
+//! [`nbt::Named`]'s inherent methods.
 //!
 //! Everywhere else the suite reaches for `to_be_bytes`/`from_be_bytes` because
 //! they are convenient. The other entry points are what a caller uses when they
@@ -15,7 +15,7 @@
 
 use bstr::BString;
 use facet::Facet;
-use nbtx::{
+use nbt::{
     BigEndian, Compound, EndiannessImpl, LittleEndian, Named, Serializer, Value, ValueList,
     Variant, VarintEndian, from_be_bytes, from_bytes, to_be_bytes, to_be_bytes_in, to_bytes,
     to_bytes_in, to_le_bytes_in, to_varint_bytes, to_varint_bytes_in,
@@ -42,7 +42,7 @@ fn the_in_writer_variants_match_their_allocating_counterparts() {
 
     let mut le = Vec::new();
     to_le_bytes_in(&mut le, &doc).unwrap();
-    assert_eq!(le, nbtx::to_le_bytes(&doc).unwrap());
+    assert_eq!(le, nbt::to_le_bytes(&doc).unwrap());
 
     let mut var = Vec::new();
     to_varint_bytes_in(&mut var, &doc).unwrap();
@@ -107,7 +107,7 @@ fn consecutive_varint_documents_decode_from_one_reader() {
     let mut cursor = stream.as_slice();
     for n in [0i32, 1, -1, i32::MAX, i32::MIN] {
         assert_eq!(
-            nbtx::from_varint_bytes::<Value>(&mut cursor).unwrap(),
+            nbt::from_varint_bytes::<Value>(&mut cursor).unwrap(),
             Value::Int(n)
         );
     }
@@ -126,12 +126,12 @@ fn a_failed_in_write_leaves_a_partial_document_behind() {
         ("ok", Value::Int(1)),
         (
             "bad",
-            Value::String(bstr::BString::from(vec![b'x'; nbtx::MAX_STRING_LEN + 1])),
+            Value::String(bstr::BString::from(vec![b'x'; nbt::MAX_STRING_LEN + 1])),
         ),
     ]);
     let mut buf = Vec::new();
     let err = to_be_bytes_in(&mut buf, &doc).expect_err("must fail");
-    assert!(matches!(err, nbtx::Error::StringLengthExceeded(_)));
+    assert!(matches!(err, nbt::Error::StringLengthExceeded(_)));
     assert!(
         !buf.is_empty(),
         "the encoder streams, so a failure leaves partial output"
@@ -169,9 +169,9 @@ fn a_heterogeneous_list_fails_before_its_header_reaches_the_writer() {
     assert!(
         matches!(
             err,
-            nbtx::Error::HeterogeneousList {
-                expected: nbtx::FieldType::Byte,
-                found: nbtx::FieldType::Short,
+            nbt::Error::HeterogeneousList {
+                expected: nbt::FieldType::Byte,
+                found: nbt::FieldType::Short,
             }
         ),
         "got {err:?}"
@@ -205,7 +205,7 @@ fn the_generic_entry_points_agree_with_the_named_shortcuts() {
     );
     assert_eq!(
         to_bytes::<LittleEndian>(&doc).unwrap(),
-        nbtx::to_le_bytes(&doc).unwrap()
+        nbt::to_le_bytes(&doc).unwrap()
     );
     assert_eq!(
         to_bytes::<VarintEndian>(&doc).unwrap(),
@@ -288,7 +288,7 @@ fn the_serializer_struct_works_for_every_variant_and_writer() {
     ser.serialize(&Value::Short(300)).unwrap();
     assert_eq!(
         ser.into_inner(),
-        nbtx::to_le_bytes(&Value::Short(300)).unwrap()
+        nbt::to_le_bytes(&Value::Short(300)).unwrap()
     );
 }
 
@@ -418,12 +418,12 @@ fn a_named_field_is_an_ordinary_compound() {
 /// actually enforces.
 #[test]
 fn the_public_limit_constants_match_what_is_enforced() {
-    assert_eq!(nbtx::MAX_DEPTH, 128);
-    assert_eq!(nbtx::MAX_STRING_LEN, i16::MAX as usize);
+    assert_eq!(nbt::MAX_DEPTH, 128);
+    assert_eq!(nbt::MAX_STRING_LEN, i16::MAX as usize);
 
     // A string of exactly the constant encodes; one byte more does not.
-    let at = Value::String(BString::from(vec![b'a'; nbtx::MAX_STRING_LEN]));
-    let over = Value::String(BString::from(vec![b'a'; nbtx::MAX_STRING_LEN + 1]));
+    let at = Value::String(BString::from(vec![b'a'; nbt::MAX_STRING_LEN]));
+    let over = Value::String(BString::from(vec![b'a'; nbt::MAX_STRING_LEN + 1]));
     assert!(to_be_bytes(&at).is_ok());
     assert!(to_be_bytes(&over).is_err());
 }
@@ -434,17 +434,17 @@ fn the_public_limit_constants_match_what_is_enforced() {
 #[cfg(feature = "snbt")]
 #[test]
 fn the_snbt_serializer_and_deserializer_structs_work() {
-    let mut ser = nbtx::snbt::Serializer::new();
+    let mut ser = nbt::snbt::Serializer::new();
     ser.serialize(&Value::Int(1)).unwrap();
     ser.serialize(&Value::Byte(2)).unwrap();
     assert_eq!(ser.into_inner(), "12b", "the serializer appends");
 
     // The default-constructed form must behave identically to `new`.
-    let mut ser = nbtx::snbt::Serializer::default();
+    let mut ser = nbt::snbt::Serializer::default();
     ser.serialize(&comp(&[("a", Value::Int(1))])).unwrap();
     assert_eq!(ser.into_inner(), "{a:1}");
 
-    let mut de = nbtx::snbt::Deserializer::new("{a:1,b:[I;2]}");
+    let mut de = nbt::snbt::Deserializer::new("{a:1,b:[I;2]}");
     let v: Value = de.parse().unwrap();
     assert_eq!(
         v,
@@ -453,7 +453,7 @@ fn the_snbt_serializer_and_deserializer_structs_work() {
 
     // `to_string` is the shortcut for the serializer, and must agree with it.
     let doc = comp(&[("k", Value::Long(9))]);
-    let mut ser = nbtx::snbt::Serializer::new();
+    let mut ser = nbt::snbt::Serializer::new();
     ser.serialize(&doc).unwrap();
-    assert_eq!(ser.into_inner(), nbtx::to_string(&doc).unwrap());
+    assert_eq!(ser.into_inner(), nbt::to_string(&doc).unwrap());
 }

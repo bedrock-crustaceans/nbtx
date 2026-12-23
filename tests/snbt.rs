@@ -4,8 +4,8 @@
 
 use bstr::BString;
 use facet::Facet;
-use nbtx::Compound;
-use nbtx::{Value, ValueList, from_string, to_string};
+use nbt::Compound;
+use nbt::{Value, ValueList, from_string, to_string};
 
 const WHITESPACED_ALL: &str = r#"
     {
@@ -213,7 +213,7 @@ fn deep_nesting_is_rejected_on_parse() {
     let res: Result<Value, _> = from_string(&input);
     let err = res.expect_err("50k nested compounds must be refused");
     assert!(
-        matches!(err, nbtx::Error::MaxDepthExceeded(_)),
+        matches!(err, nbt::Error::MaxDepthExceeded(_)),
         "expected MaxDepthExceeded, got {err:?}"
     );
 }
@@ -226,7 +226,7 @@ fn deep_nesting_of_lists_is_rejected_on_parse() {
     let res: Result<Value, _> = from_string(&input);
     let err = res.expect_err("50k nested lists must be refused");
     assert!(
-        matches!(err, nbtx::Error::MaxDepthExceeded(_)),
+        matches!(err, nbt::Error::MaxDepthExceeded(_)),
         "expected MaxDepthExceeded, got {err:?}"
     );
 }
@@ -240,7 +240,7 @@ fn deep_alternating_nesting_is_rejected_on_parse() {
     let res: Result<Value, _> = from_string(&input);
     let err = res.expect_err("50k alternating containers must be refused");
     assert!(
-        matches!(err, nbtx::Error::MaxDepthExceeded(_)),
+        matches!(err, nbt::Error::MaxDepthExceeded(_)),
         "expected MaxDepthExceeded, got {err:?}"
     );
 }
@@ -260,7 +260,7 @@ fn max_depth_boundary_is_max_depth_containers() {
     std::thread::Builder::new()
         .stack_size(8 * 1024 * 1024)
         .spawn(|| {
-            let depth = nbtx::MAX_DEPTH;
+            let depth = nbt::MAX_DEPTH;
             let at_limit = format!("{}1{}", "{a:".repeat(depth), "}".repeat(depth));
             let ok: Result<Value, _> = from_string(&at_limit);
             assert!(ok.is_ok(), "{depth} nested compounds must parse: {ok:?}");
@@ -269,7 +269,7 @@ fn max_depth_boundary_is_max_depth_containers() {
             let res: Result<Value, _> = from_string(&over);
             let err = res.expect_err("one compound past MAX_DEPTH must be refused");
             assert!(
-                matches!(err, nbtx::Error::MaxDepthExceeded(_)),
+                matches!(err, nbt::Error::MaxDepthExceeded(_)),
                 "expected MaxDepthExceeded, got {err:?}"
             );
         })
@@ -289,7 +289,7 @@ fn deep_nesting_is_rejected_on_serialize() {
     }
     let err = to_string(&v).expect_err("serializing a 2000-deep list must be refused");
     assert!(
-        matches!(err, nbtx::Error::MaxDepthExceeded(_)),
+        matches!(err, nbt::Error::MaxDepthExceeded(_)),
         "expected MaxDepthExceeded, got {err:?}"
     );
 
@@ -300,7 +300,7 @@ fn deep_nesting_is_rejected_on_serialize() {
     }
     let err = to_string(&v).expect_err("serializing a 2000-deep compound must be refused");
     assert!(
-        matches!(err, nbtx::Error::MaxDepthExceeded(_)),
+        matches!(err, nbt::Error::MaxDepthExceeded(_)),
         "expected MaxDepthExceeded, got {err:?}"
     );
 }
@@ -332,7 +332,7 @@ fn deep_nesting_is_rejected_for_derived_structs() {
             let res: Result<Nest, _> = from_string(&input);
             let err = res.expect_err("a deeply nested derived struct must error, not overflow");
             assert!(
-                matches!(err, nbtx::Error::MaxDepthExceeded(_)),
+                matches!(err, nbt::Error::MaxDepthExceeded(_)),
                 "expected MaxDepthExceeded, got {err:?}"
             );
         })
@@ -346,7 +346,7 @@ fn deep_nesting_is_rejected_for_derived_structs() {
 fn bigtest_roundtrip_through_snbt() {
     const BIG_TEST_NBT: &[u8] = include_bytes!("fixtures/bigtest.nbt");
 
-    let data: Value = nbtx::from_be_bytes(&mut BIG_TEST_NBT.to_vec().as_slice()).unwrap();
+    let data: Value = nbt::from_be_bytes(&mut BIG_TEST_NBT.to_vec().as_slice()).unwrap();
 
     let snbt = to_string(&data).unwrap();
     let out: Value = from_string(&snbt).unwrap();
@@ -465,7 +465,7 @@ fn non_compound_root_rejected() {
 fn mixed_list_rejected() {
     let res: Result<Value, _> = from_string("{TestList:[1f, string2, 3b]}");
     assert!(res.is_err(), "heterogeneous lists must be rejected");
-    assert!(matches!(res, Err(nbtx::Error::HeterogeneousList { .. })));
+    assert!(matches!(res, Err(nbt::Error::HeterogeneousList { .. })));
 }
 
 /// Only the *outer* element type has to agree. A list of lists is homogeneous
@@ -484,7 +484,7 @@ fn a_list_of_differently_typed_inner_lists_is_accepted() {
     );
 }
 
-/// KNOWN DIVERGENCE: nbtx follows vanilla Java SNBT and parses bare
+/// KNOWN DIVERGENCE: nbt follows vanilla Java SNBT and parses bare
 /// `true`/`false` as `Byte(1)`/`Byte(0)`. Parsers that only recognise numeric
 /// literals treat them as unquoted strings instead.
 #[test]

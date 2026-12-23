@@ -1,6 +1,6 @@
-//! `#[facet(nbtx::variant_as(<mode>))]`: how an enum's variants reach the wire.
+//! `#[facet(nbt::variant_as(<mode>))]`: how an enum's variants reach the wire.
 //!
-//! The attribute is **mandatory** on every enum nbtx touches — there is no
+//! The attribute is **mandatory** on every enum nbt touches — there is no
 //! default — and picks one of ten forms: the variant's name as a `String` tag
 //! (`str`), or its discriminant as a fixed-width scalar (`u8`, `i8`, `u16`,
 //! `i16`, `u32`, `i32`, `u64`, `i64`).
@@ -8,10 +8,10 @@
 //! Three properties carry this file:
 //!
 //! * **Agreement.** All three codecs — binary (in each of its three
-//!   endiannesses), textual, and the direct [`nbtx::to_value`] conversion —
+//!   endiannesses), textual, and the direct [`nbt::to_value`] conversion —
 //!   apply the same mode to the same enum, so a value written by one is read by
 //!   any other.
-//! * **Per-variant control comes from Rust and from facet, not from nbtx.**
+//! * **Per-variant control comes from Rust and from facet, not from nbt.**
 //!   `str` mode honours `#[facet(rename = "...")]`; the integer modes write the
 //!   variant's own discriminant, including a custom `= <int>` assignment.
 //! * **Nothing is silently narrowed.** A discriminant that does not fit the
@@ -21,7 +21,7 @@
 //! gated on `nbt`/`snbt` respectively.
 
 use facet::Facet;
-use nbtx::{Error, Value, from_value, to_value};
+use nbt::{Error, Value, from_value, to_value};
 
 // --- the enums under test ---------------------------------------------------
 //
@@ -31,7 +31,7 @@ use nbtx::{Error, Value, from_value, to_value};
 // decides the wire width (see `wire_width_is_independent_of_the_rust_repr`).
 
 #[derive(Facet, Debug, Clone, PartialEq)]
-#[facet(nbtx::variant_as(str))]
+#[facet(nbt::variant_as(str))]
 #[repr(u8)]
 enum ModeStr {
     Survival,
@@ -41,7 +41,7 @@ enum ModeStr {
 }
 
 #[derive(Facet, Debug, Clone, PartialEq)]
-#[facet(nbtx::variant_as(u8))]
+#[facet(nbt::variant_as(u8))]
 #[repr(u8)]
 enum ModeU8 {
     Low = 1,
@@ -50,7 +50,7 @@ enum ModeU8 {
 }
 
 #[derive(Facet, Debug, Clone, PartialEq)]
-#[facet(nbtx::variant_as(i8))]
+#[facet(nbt::variant_as(i8))]
 #[repr(i8)]
 enum ModeI8 {
     Low = 1,
@@ -58,7 +58,7 @@ enum ModeI8 {
 }
 
 #[derive(Facet, Debug, Clone, PartialEq)]
-#[facet(nbtx::variant_as(u16))]
+#[facet(nbt::variant_as(u16))]
 #[repr(u16)]
 enum ModeU16 {
     Low = 1,
@@ -66,7 +66,7 @@ enum ModeU16 {
 }
 
 #[derive(Facet, Debug, Clone, PartialEq)]
-#[facet(nbtx::variant_as(i16))]
+#[facet(nbt::variant_as(i16))]
 #[repr(i16)]
 enum ModeI16 {
     Low = 1,
@@ -74,7 +74,7 @@ enum ModeI16 {
 }
 
 #[derive(Facet, Debug, Clone, PartialEq)]
-#[facet(nbtx::variant_as(u32))]
+#[facet(nbt::variant_as(u32))]
 #[repr(u32)]
 enum ModeU32 {
     Low = 1,
@@ -82,7 +82,7 @@ enum ModeU32 {
 }
 
 #[derive(Facet, Debug, Clone, PartialEq)]
-#[facet(nbtx::variant_as(i32))]
+#[facet(nbt::variant_as(i32))]
 #[repr(i32)]
 enum ModeI32 {
     Low = 1,
@@ -90,7 +90,7 @@ enum ModeI32 {
 }
 
 #[derive(Facet, Debug, Clone, PartialEq)]
-#[facet(nbtx::variant_as(u64))]
+#[facet(nbt::variant_as(u64))]
 #[repr(u64)]
 enum ModeU64 {
     Low = 1,
@@ -98,7 +98,7 @@ enum ModeU64 {
 }
 
 #[derive(Facet, Debug, Clone, PartialEq)]
-#[facet(nbtx::variant_as(i64))]
+#[facet(nbt::variant_as(i64))]
 #[repr(i64)]
 enum ModeI64 {
     Low = 1,
@@ -228,7 +228,7 @@ fn an_unsigned_discriminant_keeps_its_bit_pattern() {
 }
 
 /// A custom `= <int>` discriminant is what a document's numbers are pinned to;
-/// nbtx has no attribute of its own for that, and needs none.
+/// nbt has no attribute of its own for that, and needs none.
 #[test]
 fn a_custom_rust_discriminant_is_the_number_on_the_wire() {
     assert_eq!(to_value(&ModeU8::Low).unwrap(), Value::Byte(1));
@@ -278,7 +278,7 @@ fn str_mode_honours_a_variant_rename() {
 #[test]
 fn wire_width_is_independent_of_the_rust_repr() {
     #[derive(Facet, Debug, PartialEq)]
-    #[facet(nbtx::variant_as(i64))]
+    #[facet(nbt::variant_as(i64))]
     #[repr(u8)]
     enum Narrow {
         Only = 7,
@@ -294,7 +294,7 @@ fn wire_width_is_independent_of_the_rust_repr() {
 #[test]
 fn a_target_dependent_width_is_refused() {
     #[derive(Facet, Debug)]
-    #[facet(nbtx::variant_as(usize))]
+    #[facet(nbt::variant_as(usize))]
     #[repr(u8)]
     enum PlatformSized {
         Only = 1,
@@ -311,13 +311,13 @@ fn a_target_dependent_width_is_refused() {
 fn a_mode_only_accepts_its_own_tag() {
     match from_value::<ModeI32>(Value::Byte(1)) {
         Err(Error::UnexpectedType(e)) => {
-            assert_eq!(e.expected(), nbtx::FieldType::Int);
-            assert_eq!(e.found(), nbtx::FieldType::Byte);
+            assert_eq!(e.expected(), nbt::FieldType::Int);
+            assert_eq!(e.found(), nbt::FieldType::Byte);
         }
         other => panic!("expected UnexpectedType, got {other:?}"),
     }
     match from_value::<ModeStr>(Value::Byte(1)) {
-        Err(Error::UnexpectedType(e)) => assert_eq!(e.expected(), nbtx::FieldType::String),
+        Err(Error::UnexpectedType(e)) => assert_eq!(e.expected(), nbt::FieldType::String),
         other => panic!("expected UnexpectedType, got {other:?}"),
     }
 }
@@ -329,7 +329,7 @@ fn a_mode_only_accepts_its_own_tag() {
 #[test]
 fn a_discriminant_that_does_not_fit_is_refused() {
     #[derive(Facet, Debug)]
-    #[facet(nbtx::variant_as(u8))]
+    #[facet(nbt::variant_as(u8))]
     #[repr(u16)]
     enum TooWide {
         Big = 500,
@@ -347,7 +347,7 @@ fn a_discriminant_that_does_not_fit_is_refused() {
     // A *negative* discriminant does not fit an unsigned mode either, however
     // few bits it needs.
     #[derive(Facet, Debug)]
-    #[facet(nbtx::variant_as(u16))]
+    #[facet(nbt::variant_as(u16))]
     #[repr(i16)]
     enum Negative {
         Below = -1,
@@ -363,7 +363,7 @@ fn a_discriminant_that_does_not_fit_is_refused() {
 #[test]
 fn only_the_active_variant_is_range_checked() {
     #[derive(Facet, Debug, PartialEq)]
-    #[facet(nbtx::variant_as(u8))]
+    #[facet(nbt::variant_as(u8))]
     #[repr(u16)]
     enum Mixed {
         Fits = 3,
@@ -412,7 +412,7 @@ struct WithUndeclared {
 #[cfg(feature = "nbt")]
 mod binary {
     use super::*;
-    use nbtx::{
+    use nbt::{
         from_be_bytes, from_le_bytes, from_varint_bytes, to_be_bytes, to_le_bytes, to_varint_bytes,
     };
 
@@ -544,7 +544,7 @@ mod binary {
     #[test]
     fn an_out_of_range_discriminant_is_refused() {
         #[derive(Facet, Debug)]
-        #[facet(nbtx::variant_as(i8))]
+        #[facet(nbt::variant_as(i8))]
         #[repr(i16)]
         enum TooWide {
             Big = 1000,
@@ -571,8 +571,8 @@ mod binary {
         let doc = to_be_bytes(&1_i8).unwrap();
         match from_be_bytes::<ModeI32>(&mut doc.as_slice()) {
             Err(Error::UnexpectedType(e)) => {
-                assert_eq!(e.expected(), nbtx::FieldType::Int);
-                assert_eq!(e.found(), nbtx::FieldType::Byte);
+                assert_eq!(e.expected(), nbt::FieldType::Int);
+                assert_eq!(e.found(), nbt::FieldType::Byte);
             }
             other => panic!("expected UnexpectedType, got {other:?}"),
         }
@@ -600,7 +600,7 @@ mod binary {
         // `ModeU8` declares `variant_as(u8)`, so its values are `Byte` tags and
         // an *empty* `Vec<ModeU8>` keeps element type `Byte` on the wire rather
         // than collapsing to `TAG_End`.
-        assert_eq!(list, Value::List(nbtx::ValueList::Byte(Vec::new())));
+        assert_eq!(list, Value::List(nbt::ValueList::Byte(Vec::new())));
         assert_eq!(
             from_be_bytes::<Modes>(&mut bytes.as_slice()).unwrap(),
             empty
@@ -613,7 +613,7 @@ mod binary {
 #[cfg(feature = "snbt")]
 mod text {
     use super::*;
-    use nbtx::{from_string, to_string};
+    use nbt::{from_string, to_string};
 
     /// Every mode round-trips through the textual codec.
     #[test]
@@ -661,7 +661,7 @@ mod text {
     }
 
     /// A literal written by hand — with or without the suffix — parses, so an
-    /// SNBT document does not have to come from nbtx.
+    /// SNBT document does not have to come from nbt.
     #[test]
     fn a_hand_written_literal_parses() {
         assert_eq!(from_string::<ModeU8>("-56b").unwrap(), ModeU8::High);
@@ -711,7 +711,7 @@ mod text {
     #[test]
     fn an_out_of_range_discriminant_is_refused() {
         #[derive(Facet, Debug)]
-        #[facet(nbtx::variant_as(u8))]
+        #[facet(nbt::variant_as(u8))]
         #[repr(u16)]
         enum TooWide {
             Big = 300,

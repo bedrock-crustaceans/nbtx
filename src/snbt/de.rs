@@ -16,8 +16,8 @@
 //!
 //! Struct targets follow the binary codec's rules: a compound key that matches
 //! no field is an [`Error::UnknownField`] unless the struct carries
-//! `#[facet(nbtx::allow_unknown_fields)]`. Enum targets do too: the mandatory
-//! `#[facet(nbtx::variant_as(<mode>))]` decides whether a variant is read from a
+//! `#[facet(nbt::allow_unknown_fields)]`. Enum targets do too: the mandatory
+//! `#[facet(nbt::variant_as(<mode>))]` decides whether a variant is read from a
 //! string naming it or from an integer literal holding its discriminant.
 //!
 //! [`lenient_width`](crate::Attr::LenientWidth) is honoured here as well, though
@@ -32,7 +32,7 @@
 //!
 //! That has a sharp edge worth calling out on its own: `f32` and `f64` are
 //! *not* interchangeable declarations here, because a bare (suffixless)
-//! decimal literal is always a `Double`. Given `#[facet(nbtx::lenient_width(f32))]`
+//! decimal literal is always a `Double`. Given `#[facet(nbt::lenient_width(f32))]`
 //! on an integer field, `3.0f` widens in (it is a `Float`, the tag named) but a
 //! bare `3.0` does not (it is a `Double`, which was never named) — the
 //! opposite of what the same declaration means for the *binary* codec, where
@@ -442,7 +442,7 @@ impl<'a> Deserializer<'a> {
     /// nested-container arm checks it against [`MAX_DEPTH`](crate::MAX_DEPTH)
     /// before recursing, exactly as the binary deserializer does.
     ///
-    /// `lenient` is the `#[facet(nbtx::lenient_width(...))]` declaration of the
+    /// `lenient` is the `#[facet(nbt::lenient_width(...))]` declaration of the
     /// struct field this node belongs to, carried down so that one declaration
     /// widens every element of a `Vec` and the inside of an `Option` alike.
     fn parse_into<'f>(
@@ -501,7 +501,7 @@ impl<'a> Deserializer<'a> {
     }
 
     /// Parses a unit enum variant, in whichever form the enum's mandatory
-    /// `#[facet(nbtx::variant_as(...))]` declared: a string holding its
+    /// `#[facet(nbt::variant_as(...))]` declared: a string holding its
     /// (rename-aware) name, or a suffixed integer literal holding its
     /// discriminant. See [`crate::reflect::VariantAs`].
     fn parse_enum_into<'f>(
@@ -527,7 +527,7 @@ impl<'a> Deserializer<'a> {
         };
         let disc = match raw {
             Ok(raw) => mode.widen(raw),
-            // The enum's own `#[facet(nbtx::lenient_width(...))]` widens the
+            // The enum's own `#[facet(nbt::lenient_width(...))]` widens the
             // literal in, on exactly the terms a lenient scalar field gets.
             Err(err) => match self.widen_token(tok, lenient) {
                 Some(wire) => lenient_discriminant(wire, mode)?,
@@ -600,7 +600,7 @@ impl<'a> Deserializer<'a> {
 
     /// Re-reads a token that the field's own width could not parse, as the
     /// [`Value`] its literal really denotes, and returns it when
-    /// `#[facet(nbtx::lenient_width(...))]` accepts that tag.
+    /// `#[facet(nbt::lenient_width(...))]` accepts that tag.
     ///
     /// The tag comes from the literal's own suffix, exactly as it would for an
     /// untyped SNBT node: `3b` is a `Byte`, `3` an `Int`, `3.0` a `Double` and
@@ -721,7 +721,7 @@ impl<'a> Deserializer<'a> {
     /// Parses a `{..}` compound into a `#[derive(Facet)]` struct.
     ///
     /// An unrecognised key is an [`Error::UnknownField`] unless the struct
-    /// carries `#[facet(nbtx::allow_unknown_fields)]`, in which case its value
+    /// carries `#[facet(nbt::allow_unknown_fields)]`, in which case its value
     /// is parsed and discarded — the same rule the binary codec applies in
     /// `nbt::de::read_struct`.
     fn parse_struct_into<'f>(
@@ -737,9 +737,9 @@ impl<'a> Deserializer<'a> {
         self.expect('{')?;
         // Same rule as the binary codec (`nbt::de::read_struct`): an unknown key
         // is an error unless the struct carries
-        // `#[facet(nbtx::allow_unknown_fields)]`, so both codecs agree about the
+        // `#[facet(nbt::allow_unknown_fields)]`, so both codecs agree about the
         // same schema and schema drift cannot silently discard data.
-        let allow_unknown = crate::has_nbtx_attr(shape, "allow_unknown_fields");
+        let allow_unknown = crate::has_nbt_attr(shape, "allow_unknown_fields");
         let mut p = p;
         loop {
             if self.peek()? == '}' {

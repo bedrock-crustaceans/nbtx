@@ -1,6 +1,6 @@
 #![cfg(feature = "nbt")]
 
-use nbtx::{Value, from_be_bytes};
+use nbt::{Value, from_be_bytes};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 

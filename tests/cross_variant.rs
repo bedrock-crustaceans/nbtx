@@ -8,14 +8,14 @@
 //! variant.
 //!
 //! The tests here therefore always compare **across** representations: the
-//! decoded [`nbtx::Value`], not the bytes, is the thing asserted equal. Where a
+//! decoded [`nbt::Value`], not the bytes, is the thing asserted equal. Where a
 //! document is hand-assembled it is written out three times, once per variant,
 //! so a shared bug in the encoders cannot make the comparison vacuous.
 
 #![cfg(feature = "nbt")]
 
 use bstr::BString;
-use nbtx::{
+use nbt::{
     Compound, Named, Value, ValueList, from_be_bytes, from_le_bytes, from_varint_bytes,
     to_be_bytes, to_le_bytes, to_varint_bytes,
 };
@@ -138,7 +138,7 @@ fn the_variants_produce_different_bytes_for_the_same_document() {
 }
 
 /// Hand-assembled bytes, one per variant, describing the same document. Written
-/// out by hand rather than produced by nbtx, so a shared encoder bug cannot make
+/// out by hand rather than produced by nbt, so a shared encoder bug cannot make
 /// the three agree wrongly.
 #[test]
 fn hand_written_bytes_for_each_variant_decode_alike() {
@@ -184,7 +184,7 @@ fn hand_written_bytes_for_each_variant_decode_alike() {
         expected
     );
 
-    // And nbtx reproduces each of those byte strings exactly.
+    // And nbt reproduces each of those byte strings exactly.
     assert_eq!(to_be_bytes(&expected).unwrap(), be);
     assert_eq!(to_le_bytes(&expected).unwrap(), le);
     assert_eq!(to_varint_bytes(&expected).unwrap(), var);
@@ -375,11 +375,11 @@ fn the_textual_codec_agrees_with_all_three_binary_variants() {
     for (label, doc) in representative_documents() {
         // SNBT is text and renders raw bytes lossily, so compare only the
         // documents whose strings are valid UTF-8.
-        let snbt = match nbtx::to_string(&doc) {
+        let snbt = match nbt::to_string(&doc) {
             Ok(s) => s,
             Err(e) => panic!("{label}: {e}"),
         };
-        let via_text: Value = nbtx::from_string(&snbt).unwrap();
+        let via_text: Value = nbt::from_string(&snbt).unwrap();
         let via_be: Value = from_be_bytes(&mut to_be_bytes(&doc).unwrap().as_slice()).unwrap();
 
         if label == "every tag" {
@@ -402,7 +402,7 @@ fn bigtest_agrees_across_all_four_representations() {
     let via_le: Value = from_le_bytes(&mut to_le_bytes(&original).unwrap().as_slice()).unwrap();
     let via_var: Value =
         from_varint_bytes(&mut to_varint_bytes(&original).unwrap().as_slice()).unwrap();
-    let via_snbt: Value = nbtx::from_string(nbtx::to_string(&original).unwrap()).unwrap();
+    let via_snbt: Value = nbt::from_string(nbt::to_string(&original).unwrap()).unwrap();
 
     assert_eq!(via_le, original);
     assert_eq!(via_var, original);

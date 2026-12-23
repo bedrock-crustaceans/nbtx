@@ -8,7 +8,7 @@
 #![cfg(feature = "nbt")]
 
 use bstr::BString;
-use nbtx::{
+use nbt::{
     Compound, Value, ValueList, from_be_bytes, from_le_bytes, from_varint_bytes, to_be_bytes,
     to_le_bytes, to_varint_bytes,
 };
@@ -74,7 +74,7 @@ macro_rules! for_each_endian {
 /// The tag ids are part of the wire format and can never be renumbered.
 #[test]
 fn tag_ids_are_fixed() {
-    use nbtx::FieldType::*;
+    use nbt::FieldType::*;
     for (tag, id) in [
         (End, 0u8),
         (Byte, 1),
@@ -279,7 +279,7 @@ fn list_homogeneous_roundtrip() {
 fn list_heterogeneous_is_rejected_when_the_list_is_built() {
     let res = ValueList::try_from(vec![Value::Byte(1), Value::Int(300)]);
     assert!(
-        matches!(res, Err(nbtx::Error::HeterogeneousList { .. })),
+        matches!(res, Err(nbt::Error::HeterogeneousList { .. })),
         "expected HeterogeneousList, got {res:?}"
     );
     // Pushing the odd element onto a typed list is the same refusal.
@@ -287,7 +287,7 @@ fn list_heterogeneous_is_rejected_when_the_list_is_built() {
     assert!(
         matches!(
             list.push(Value::Int(300)),
-            Err(nbtx::Error::HeterogeneousList { .. })
+            Err(nbt::Error::HeterogeneousList { .. })
         ),
         "push must refuse a foreign tag"
     );
@@ -443,7 +443,7 @@ fn compound_later_key_overwrites_in_memory() {
 /// first value is the one the rest of the document was written against — so
 /// first-wins is the recovery that preserves the document's internal
 /// consistency. The naive implementation (insert into a map) gives last-wins
-/// instead; nbtx deliberately does not.
+/// instead; nbt deliberately does not.
 #[test]
 fn duplicate_compound_keys_keep_the_first_value() {
     let mut buf = be::root_compound();

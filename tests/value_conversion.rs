@@ -1,4 +1,4 @@
-//! [`nbtx::to_value`] / [`nbtx::from_value`]: converting between a typed
+//! [`nbt::to_value`] / [`nbt::from_value`]: converting between a typed
 //! `#[derive(Facet)]` value and the dynamic [`Value`] tree *without* going
 //! through the binary format.
 //!
@@ -25,7 +25,7 @@ use std::collections::BTreeMap;
 
 use bstr::BString;
 use facet::Facet;
-use nbtx::{Compound, Value, ValueList, from_value, to_value};
+use nbt::{Compound, Value, ValueList, from_value, to_value};
 
 // --- helpers ----------------------------------------------------------------
 
@@ -49,8 +49,8 @@ fn compound(entries: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
 /// decode the bytes back into a `Value`.
 #[cfg(feature = "nbt")]
 fn via_bytes<'f, T: Facet<'f> + ?Sized>(value: &'f T) -> Value {
-    let bytes = nbtx::to_be_bytes(value).expect("encoding must succeed");
-    nbtx::from_be_bytes::<Value>(&mut bytes.as_slice()).expect("decoding must succeed")
+    let bytes = nbt::to_be_bytes(value).expect("encoding must succeed");
+    nbt::from_be_bytes::<Value>(&mut bytes.as_slice()).expect("decoding must succeed")
 }
 
 /// Asserts the central invariant for one value: `to_value` agrees with the
@@ -73,7 +73,7 @@ macro_rules! assert_matches_binary {
 // --- the full tag table -----------------------------------------------------
 
 #[derive(Facet, Debug, Clone, PartialEq)]
-#[facet(nbtx::variant_as(str))]
+#[facet(nbt::variant_as(str))]
 #[repr(u8)]
 enum Mode {
     Survival,
@@ -337,8 +337,8 @@ fn value_typed_field_keeps_exact_child_tags() {
 #[cfg(feature = "nbt")]
 #[test]
 fn a_decoded_document_can_be_projected_into_a_struct() {
-    let bytes = nbtx::to_be_bytes(&sample()).unwrap();
-    let dynamic: Value = nbtx::from_be_bytes(&mut bytes.as_slice()).unwrap();
+    let bytes = nbt::to_be_bytes(&sample()).unwrap();
+    let dynamic: Value = nbt::from_be_bytes(&mut bytes.as_slice()).unwrap();
     let typed: AllTags = from_value(dynamic).unwrap();
     assert_eq!(typed, sample());
 }
@@ -441,7 +441,7 @@ fn unknown_key_is_rejected_by_default() {
     ]))
     .expect_err("an unknown key must be refused");
     match err {
-        nbtx::Error::UnknownField(e) => {
+        nbt::Error::UnknownField(e) => {
             assert_eq!(e.field(), "extra");
             assert_eq!(e.container(), "S");
         }
@@ -449,12 +449,12 @@ fn unknown_key_is_rejected_by_default() {
     }
 }
 
-/// `#[facet(nbtx::allow_unknown_fields)]` opts a single struct back into lenient
+/// `#[facet(nbt::allow_unknown_fields)]` opts a single struct back into lenient
 /// decoding, and the skipped value may be an arbitrarily complex subtree.
 #[test]
 fn allow_unknown_fields_skips_extra_keys() {
     #[derive(Facet, Debug, PartialEq)]
-    #[facet(nbtx::allow_unknown_fields)]
+    #[facet(nbt::allow_unknown_fields)]
     struct S {
         known: i32,
     }
@@ -479,7 +479,7 @@ fn allow_unknown_fields_does_not_leak_into_nested_structs() {
         a: i32,
     }
     #[derive(Facet, Debug)]
-    #[facet(nbtx::allow_unknown_fields)]
+    #[facet(nbt::allow_unknown_fields)]
     struct Lenient {
         inner: Strict,
     }
@@ -516,7 +516,7 @@ fn tag_mismatch_reports_expected_and_found() {
                 stringify!($ty)
             ));
             match err {
-                nbtx::Error::UnexpectedType(e) => {
+                nbt::Error::UnexpectedType(e) => {
                     assert_eq!(e.expected(), $expected, "wrong `expected` tag");
                     assert_eq!(e.found(), $found, "wrong `found` tag");
                 }
@@ -524,7 +524,7 @@ fn tag_mismatch_reports_expected_and_found() {
             }
         }};
     }
-    use nbtx::FieldType::{
+    use nbt::FieldType::{
         Byte, Compound as Comp, Double, Float, Int, List, Long, Short, String as Str,
     };
 
@@ -700,7 +700,7 @@ fn renamed_fields_use_their_effective_name() {
     assert!(from_value::<S>(compound([("level", Value::Int(3))])).is_err());
 }
 
-/// [`nbtx::Named`] names a *document* root, and a `Value` tree has no document
+/// [`nbt::Named`] names a *document* root, and a `Value` tree has no document
 /// root to name — so here it is just the ordinary two-field compound its own
 /// docs describe. Pinned deliberately: this is one of the two places (the other
 /// is `heterogeneous_list_is_accepted_by_to_value_and_from_value` below) where
@@ -709,7 +709,7 @@ fn renamed_fields_use_their_effective_name() {
 /// this conversion does not.
 #[test]
 fn named_is_an_ordinary_compound_here() {
-    let doc = nbtx::Named::new("hello world", Value::Int(1));
+    let doc = nbt::Named::new("hello world", Value::Int(1));
     let v = to_value(&doc).unwrap();
     assert_eq!(
         v,
@@ -718,7 +718,7 @@ fn named_is_an_ordinary_compound_here() {
             ("value", Value::Int(1)),
         ])
     );
-    let back: nbtx::Named<Value> = from_value(v).unwrap();
+    let back: nbt::Named<Value> = from_value(v).unwrap();
     assert_eq!(back.name, doc.name);
     assert_eq!(back.value, doc.value);
 }
@@ -741,14 +741,14 @@ fn a_mixed_vec_of_values_is_refused_by_both_paths() {
         mixed: vec![Value::Int(1), Value::Byte(2)],
     };
     assert!(
-        matches!(to_value(&doc), Err(nbtx::Error::HeterogeneousList { .. })),
+        matches!(to_value(&doc), Err(nbt::Error::HeterogeneousList { .. })),
         "to_value must reject a mixed `Vec<Value>` field"
     );
     #[cfg(feature = "nbt")]
     assert!(
         matches!(
-            nbtx::to_be_bytes(&doc),
-            Err(nbtx::Error::HeterogeneousList { .. })
+            nbt::to_be_bytes(&doc),
+            Err(nbt::Error::HeterogeneousList { .. })
         ),
         "and so must to_be_bytes"
     );
@@ -756,7 +756,7 @@ fn a_mixed_vec_of_values_is_refused_by_both_paths() {
     // is where the check really lives now.
     assert!(matches!(
         ValueList::try_from(vec![Value::Int(1), Value::Byte(2)]),
-        Err(nbtx::Error::HeterogeneousList { .. })
+        Err(nbt::Error::HeterogeneousList { .. })
     ));
 }
 
@@ -767,26 +767,26 @@ fn a_mixed_vec_of_values_is_refused_by_both_paths() {
 #[test]
 fn types_without_an_nbt_representation_are_refused() {
     #[derive(Facet)]
-    #[facet(nbtx::variant_as(str))]
+    #[facet(nbt::variant_as(str))]
     #[repr(u8)]
     #[allow(dead_code)]
     enum WithData {
         A(i32),
     }
     assert!(
-        matches!(to_value(&WithData::A(1)), Err(nbtx::Error::Unsupported(_))),
+        matches!(to_value(&WithData::A(1)), Err(nbt::Error::Unsupported(_))),
         "an enum variant carrying data has no NBT form"
     );
 
     let map: BTreeMap<i32, i32> = [(1, 2)].into_iter().collect();
     assert!(
-        matches!(to_value(&map), Err(nbtx::Error::Unsupported(_))),
+        matches!(to_value(&map), Err(nbt::Error::Unsupported(_))),
         "NBT compound keys are strings"
     );
 
     let none: Option<i32> = None;
     assert!(
-        matches!(to_value(&none), Err(nbtx::Error::Unsupported(_))),
+        matches!(to_value(&none), Err(nbt::Error::Unsupported(_))),
         "a bare `None` is not a document"
     );
 }
@@ -810,7 +810,7 @@ fn nested_lists(depth: usize) -> Value {
 fn to_value_rejects_a_deeply_nested_value() {
     let deep = nested_lists(2000);
     assert!(
-        matches!(to_value(&deep), Err(nbtx::Error::MaxDepthExceeded(_))),
+        matches!(to_value(&deep), Err(nbt::Error::MaxDepthExceeded(_))),
         "2000 nested lists must be refused"
     );
 }
@@ -821,7 +821,7 @@ fn from_value_rejects_a_deeply_nested_value() {
     assert!(
         matches!(
             from_value::<Value>(deep),
-            Err(nbtx::Error::MaxDepthExceeded(_))
+            Err(nbt::Error::MaxDepthExceeded(_))
         ),
         "2000 nested lists must be refused"
     );
@@ -832,8 +832,8 @@ fn from_value_rejects_a_deeply_nested_value() {
 /// and against this path enforcing a *different* limit from the binary codec's.
 #[test]
 fn depth_limit_boundary_is_exactly_max_depth() {
-    let at_limit = nested_lists(nbtx::MAX_DEPTH);
-    let past_limit = nested_lists(nbtx::MAX_DEPTH + 1);
+    let at_limit = nested_lists(nbt::MAX_DEPTH);
+    let past_limit = nested_lists(nbt::MAX_DEPTH + 1);
 
     assert!(
         to_value(&at_limit).is_ok(),
@@ -876,13 +876,13 @@ fn deep_nesting_is_rejected_for_derived_structs() {
             }
 
             assert!(
-                matches!(to_value(&nest), Err(nbtx::Error::MaxDepthExceeded(_))),
+                matches!(to_value(&nest), Err(nbt::Error::MaxDepthExceeded(_))),
                 "a 600-level derived struct must error, not overflow the stack"
             );
             assert!(
                 matches!(
                     from_value::<Nest>(tree),
-                    Err(nbtx::Error::MaxDepthExceeded(_))
+                    Err(nbt::Error::MaxDepthExceeded(_))
                 ),
                 "a 600-level compound must error, not overflow the stack"
             );
@@ -897,11 +897,11 @@ fn deep_nesting_is_rejected_for_derived_structs() {
 #[cfg(feature = "nbt")]
 #[test]
 fn depth_rejection_agrees_with_the_binary_codec() {
-    for depth in [1, nbtx::MAX_DEPTH - 1, nbtx::MAX_DEPTH, nbtx::MAX_DEPTH + 1] {
+    for depth in [1, nbt::MAX_DEPTH - 1, nbt::MAX_DEPTH, nbt::MAX_DEPTH + 1] {
         let v = nested_lists(depth);
         assert_eq!(
             to_value(&v).is_ok(),
-            nbtx::to_be_bytes(&v).is_ok(),
+            nbt::to_be_bytes(&v).is_ok(),
             "to_value and to_be_bytes must agree at depth {depth}"
         );
     }

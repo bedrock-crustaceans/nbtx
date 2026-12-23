@@ -12,11 +12,11 @@
 // Ensures that docs.rs builds all features and displays which feature flags to use for the types.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
-// Lets `#[facet(nbtx::...)]` resolve inside this crate's own source and tests.
-extern crate self as nbtx;
+// Lets `#[facet(nbt::...)]` resolve inside this crate's own source and tests.
+extern crate self as nbt;
 
 // `bstr` and `facet` types are deliberately *not* re-exported. Depend on them
-// directly, at the versions nbtx pins (see Cargo.toml), and enable facet's
+// directly, at the versions nbt pins (see Cargo.toml), and enable facet's
 // `bstr` feature:
 //
 //     facet = { git = "...", rev = "...", features = ["bstr"] }
@@ -24,17 +24,17 @@ extern crate self as nbtx;
 //
 // A re-export would buy nothing. Any crate that derives already needs `facet`
 // as a direct dependency at the same rev — `#[derive(Facet)]` expands to
-// `::facet::`-rooted paths, so `nbtx::Facet` cannot stand in for it — at which
+// `::facet::`-rooted paths, so `nbt::Facet` cannot stand in for it — at which
 // point `facet::Facet` is in scope anyway. `BString` is a one-line dependency
 // plus that feature flag, stated explicitly rather than arriving implicitly
-// through nbtx's own feature selection.
+// through nbt's own feature selection.
 //
 // What re-exporting *would* cost is real: it republishes another crate's items
-// as nbtx's own public API, and `facet` is pinned to a git rev of a pre-1.0
+// as nbt's own public API, and `facet` is pinned to a git rev of a pre-1.0
 // release candidate that has already churned its internals during this project.
 //
 // byteorder's `BigEndian`/`LittleEndian` are the exception, and are re-exported
-// below: they are used as generic parameters *in nbtx's own public signatures*
+// below: they are used as generic parameters *in nbt's own public signatures*
 // (`to_bytes::<BigEndian>`), so they are part of this API by construction.
 pub use byteorder::{BigEndian, LittleEndian};
 pub use error::{Error, Result};
@@ -104,14 +104,14 @@ impl Default for DecodeOptions {
 /// bound.
 pub const MAX_STRING_LEN: usize = i16::MAX as usize;
 
-// Namespaced `#[facet(nbtx::...)]` extension attributes. `define_attr_grammar!`
+// Namespaced `#[facet(nbt::...)]` extension attributes. `define_attr_grammar!`
 // generates the `Attr` type plus the `__attr!`/`__parse_attr!` dispatcher macros
-// that facet's derive expands `nbtx::<name>` into.
+// that facet's derive expands `nbt::<name>` into.
 facet::define_attr_grammar! {
-    ns "nbtx";
-    crate_path ::nbtx;
+    ns "nbt";
+    crate_path ::nbt;
 
-    /// The `#[facet(nbtx::...)]` extension attributes nbtx understands.
+    /// The `#[facet(nbt::...)]` extension attributes nbt understands.
     ///
     /// [`AllowUnknownFields`](Attr::AllowUnknownFields) and
     /// [`VariantAs`](Attr::VariantAs) go on a container (a struct and an enum
@@ -120,7 +120,7 @@ facet::define_attr_grammar! {
     pub enum Attr {
         /// Silently skip compound keys that match no field of this struct.
         ///
-        /// Usage: `#[facet(nbtx::allow_unknown_fields)]`
+        /// Usage: `#[facet(nbt::allow_unknown_fields)]`
         ///
         /// Unknown keys are an error by default ([`Error::UnknownField`]) so
         /// that schema drift cannot quietly discard data; this attribute opts a
@@ -132,7 +132,7 @@ facet::define_attr_grammar! {
 
         /// **Mandatory on every enum**: how this enum's variants are written.
         ///
-        /// Usage: `#[facet(nbtx::variant_as(<mode>))]`, where `<mode>` is one of
+        /// Usage: `#[facet(nbt::variant_as(<mode>))]`, where `<mode>` is one of
         /// the bare type names `u8`, `i8`, `u16`, `i16`, `u32`, `i32`, `u64`,
         /// `i64` or `str`.
         ///
@@ -140,7 +140,7 @@ facet::define_attr_grammar! {
         /// use facet::Facet;
         ///
         /// #[derive(Facet)]
-        /// #[facet(nbtx::variant_as(str))]
+        /// #[facet(nbt::variant_as(str))]
         /// #[repr(u8)]
         /// enum Mode {
         ///     Survival,
@@ -149,7 +149,7 @@ facet::define_attr_grammar! {
         /// }
         ///
         /// #[derive(Facet)]
-        /// #[facet(nbtx::variant_as(u8))]
+        /// #[facet(nbt::variant_as(u8))]
         /// #[repr(u8)]
         /// enum Difficulty {
         ///     Peaceful = 0,
@@ -181,7 +181,7 @@ facet::define_attr_grammar! {
         /// **Decode only**: extra NBT scalar tags this field will accept, on
         /// top of its own.
         ///
-        /// Usage: `#[facet(nbtx::lenient_width(<types>))]`, where `<types>` is
+        /// Usage: `#[facet(nbt::lenient_width(<types>))]`, where `<types>` is
         /// one or more of the bare type names `i8`, `i16`, `i32`, `i64`, `f32`
         /// or `f64` — the six native NBT scalar wire types (`Byte`, `Short`,
         /// `Int`, `Long`, `Float`, `Double`).
@@ -189,7 +189,7 @@ facet::define_attr_grammar! {
         /// Real documents drift: the same key is written as a `Byte` by one
         /// version of a game and as an `Int` by the next, and a decoder that
         /// insists on exactly one tag cannot read both. This attribute names the
-        /// *other* tags a field tolerates, and nbtx converts each of them into
+        /// *other* tags a field tolerates, and nbt converts each of them into
         /// the field's declared Rust type — **losslessly**, or not at all.
         ///
         /// ```
@@ -198,17 +198,17 @@ facet::define_attr_grammar! {
         /// #[derive(Facet, Debug, PartialEq)]
         /// struct ItemRotation {
         ///     // Written as a `Float` today, as a `Byte` by older writers.
-        ///     #[facet(nbtx::lenient_width(i8))]
+        ///     #[facet(nbt::lenient_width(i8))]
         ///     rotation: f32,
         /// }
         ///
         /// // A `Byte` tag arriving where a `Float` was declared.
-        /// let value = nbtx::Value::Compound(nbtx::Compound::from_iter([
-        ///     ("rotation".into(), nbtx::Value::Byte(2)),
+        /// let value = nbt::Value::Compound(nbt::Compound::from_iter([
+        ///     ("rotation".into(), nbt::Value::Byte(2)),
         /// ]));
-        /// let item: ItemRotation = nbtx::from_value(value)?;
+        /// let item: ItemRotation = nbt::from_value(value)?;
         /// assert_eq!(item, ItemRotation { rotation: 2.0 });
-        /// # Ok::<(), nbtx::Error>(())
+        /// # Ok::<(), nbt::Error>(())
         /// ```
         ///
         /// # Where it may be written
@@ -224,7 +224,7 @@ facet::define_attr_grammar! {
         ///   use facet::Facet;
         ///
         ///   #[derive(Facet)]
-        ///   #[facet(nbtx::variant_as(i32), nbtx::lenient_width(i8))]
+        ///   #[facet(nbt::variant_as(i32), nbt::lenient_width(i8))]
         ///   #[repr(u8)]
         ///   enum Difficulty {
         ///       Peaceful = 0,
@@ -335,12 +335,12 @@ pub(crate) fn check_depth(depth: usize) -> std::result::Result<(), Error> {
     Ok(())
 }
 
-/// Returns `true` if `shape` carries the `#[facet(nbtx::<key>)]` marker.
-pub(crate) fn has_nbtx_attr(shape: &facet_core::Shape, key: &str) -> bool {
+/// Returns `true` if `shape` carries the `#[facet(nbt::<key>)]` marker.
+pub(crate) fn has_nbt_attr(shape: &facet_core::Shape, key: &str) -> bool {
     shape
         .attributes
         .iter()
-        .any(|a| a.ns() == Some("nbtx") && a.key() == key)
+        .any(|a| a.ns() == Some("nbt") && a.key() == key)
 }
 
 // Feature-independent: converting between a typed value and the dynamic `Value`
@@ -348,13 +348,13 @@ pub(crate) fn has_nbtx_attr(shape: &facet_core::Shape, key: &str) -> bool {
 pub use crate::convert::{from_value, to_value};
 
 #[cfg(feature = "nbt")]
-pub use crate::nbt::de::{
+pub use crate::binary::de::{
     from_be_bytes, from_be_bytes_or_default, from_be_bytes_with, from_bytes, from_bytes_or_default,
     from_bytes_with, from_le_bytes, from_le_bytes_or_default, from_le_bytes_with,
     from_varint_bytes, from_varint_bytes_or_default, from_varint_bytes_with,
 };
 #[cfg(feature = "nbt")]
-pub use crate::nbt::ser::{
+pub use crate::binary::ser::{
     Serializer, to_be_bytes, to_be_bytes_in, to_bytes, to_bytes_in, to_le_bytes, to_le_bytes_in,
     to_varint_bytes, to_varint_bytes_in,
 };
@@ -371,7 +371,7 @@ mod value;
 mod variant;
 
 #[cfg(feature = "nbt")]
-mod nbt;
+mod binary;
 
 #[cfg(feature = "snbt")]
 pub mod snbt;

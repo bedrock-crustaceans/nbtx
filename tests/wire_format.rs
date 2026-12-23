@@ -17,7 +17,7 @@
 #![cfg(feature = "nbt")]
 
 use bstr::BString;
-use nbtx::{
+use nbt::{
     Compound, Value, ValueList, from_be_bytes, from_le_bytes, from_varint_bytes, to_be_bytes,
     to_le_bytes, to_varint_bytes,
 };

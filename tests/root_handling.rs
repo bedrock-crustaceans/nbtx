@@ -1,17 +1,17 @@
 //! Root tag and root name handling.
 //!
-//! An NBT document is `<tag byte><root name><payload>`. nbtx's rules are:
+//! An NBT document is `<tag byte><root name><payload>`. nbt's rules are:
 //!
 //! * the plain entry points always write an **empty** root name, for every `T`,
 //!   so the wire format never depends on a Rust type or field identifier;
 //! * `from_*_bytes` accepts **any** root tag except `TAG_End` and discards the
 //!   name, so reading and writing are symmetric for every `T`;
-//! * [`nbtx::Named<T>`] is the explicit opt-in to a real root name.
+//! * [`nbt::Named<T>`] is the explicit opt-in to a real root name.
 
 #![cfg(feature = "nbt")]
 
 use bstr::BString;
-use nbtx::{
+use nbt::{
     Compound, Named, Value, ValueList, from_be_bytes, from_le_bytes, from_varint_bytes,
     to_be_bytes, to_le_bytes, to_varint_bytes,
 };
@@ -71,7 +71,7 @@ fn derived_struct_root_name_is_empty_big_endian() {
 }
 
 /// A `String` root is valid NBT (tag 8 at the top level), and must both encode
-/// and decode. nbtx used to write such roots while rejecting them on read — an
+/// and decode. nbt used to write such roots while rejecting them on read — an
 /// asymmetry that made it unable to decode its own output.
 #[test]
 fn non_compound_root_roundtrips() {
@@ -110,7 +110,7 @@ fn scalar_root_roundtrips() {
     );
 }
 
-/// A TAG_Int root produced elsewhere must decode, not just one nbtx wrote
+/// A TAG_Int root produced elsewhere must decode, not just one nbt wrote
 /// itself.
 #[test]
 fn scalar_root_decodes_from_foreign_bytes() {
@@ -174,7 +174,7 @@ fn every_value_variant_roundtrips_as_a_root() {
 }
 
 /// The header is always present: root tag byte, then the (empty) root name.
-/// nbtx has no headless mode.
+/// nbt has no headless mode.
 #[test]
 fn root_always_has_header() {
     let bytes = to_be_bytes(&comp(&[("int", Value::Int(123))])).unwrap();
@@ -223,7 +223,7 @@ fn named_wrapper_preserves_the_root_name() {
     assert_eq!(&to_be_bytes(&bare).unwrap()[1..3], &[0, 0]);
 }
 
-/// nbtx can decode its own non-compound root output — the write and read paths
+/// nbt can decode its own non-compound root output — the write and read paths
 /// accept the same set of root tags.
 #[test]
 fn root_type_symmetry() {
@@ -294,14 +294,14 @@ fn named_root_roundtrips_its_name() {
     assert_eq!(back, typed);
 }
 
-/// A user's own struct that is *shaped exactly like* `nbtx::Named<T>` — same
+/// A user's own struct that is *shaped exactly like* `nbt::Named<T>` — same
 /// name, same two fields, same field types — must encode as an ordinary
 /// compound, not be hijacked into root-name wire semantics.
 ///
 /// The wrapper is detected by `Shape::decl_id` (facet's type-parameter-erased
 /// declaration identity), so a lookalike declared in another crate or module
 /// never matches. A purely structural match on `type_identifier == "Named"`
-/// plus the field shapes — which is what nbtx did before — silently captured
+/// plus the field shapes — which is what nbt did before — silently captured
 /// types like this one.
 #[test]
 fn a_lookalike_named_struct_is_not_treated_as_a_root_name() {
@@ -350,21 +350,20 @@ fn a_lookalike_named_struct_is_not_treated_as_a_root_name() {
 
 #[test]
 fn a_lone_tag_end_root_reads_as_the_default_when_asked() {
-    let compound: Compound = nbtx::from_varint_bytes_or_default(&mut [0u8].as_slice()).unwrap();
+    let compound: Compound = nbt::from_varint_bytes_or_default(&mut [0u8].as_slice()).unwrap();
     assert!(compound.is_empty());
 
-    let compound: Compound = nbtx::from_le_bytes_or_default(&mut [0u8].as_slice()).unwrap();
+    let compound: Compound = nbt::from_le_bytes_or_default(&mut [0u8].as_slice()).unwrap();
     assert!(compound.is_empty());
 
-    let named: Compound =
-        nbtx::from_be_bytes_or_default(&mut hex("0a 0000 00").as_slice()).unwrap();
+    let named: Compound = nbt::from_be_bytes_or_default(&mut hex("0a 0000 00").as_slice()).unwrap();
     assert!(named.is_empty());
 }
 
 #[test]
 fn a_lone_tag_end_root_is_still_an_error_by_default() {
     assert!(matches!(
-        nbtx::from_le_bytes::<Compound>(&mut [0u8].as_slice()),
-        Err(nbtx::Error::UnexpectedEnd(_))
+        nbt::from_le_bytes::<Compound>(&mut [0u8].as_slice()),
+        Err(nbt::Error::UnexpectedEnd(_))
     ));
 }

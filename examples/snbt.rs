@@ -13,9 +13,9 @@
 //! `to_string`/`from_string` accept the same types as the binary codec, so
 //! anything you can encode you can also print, and vice versa.
 
-use nbtx::{Compound, Value, ValueList};
+use nbt::{Compound, Value, ValueList};
 
-fn main() -> Result<(), nbtx::Error> {
+fn main() -> Result<(), nbt::Error> {
     let item = Value::Compound(Compound::from_iter([
         ("id".into(), Value::String("minecraft:diamond_sword".into())),
         ("Count".into(), Value::Byte(1)),
@@ -46,12 +46,12 @@ fn main() -> Result<(), nbtx::Error> {
         ),
     ]));
 
-    let text = nbtx::to_string(&item)?;
+    let text = nbt::to_string(&item)?;
     println!("a nested compound rendered as SNBT:\n  {text}");
 
     // Parsing is the exact inverse: the suffixes are what let the parser
     // recover the tag, which is why `Count:1b` must not be written `Count:1`.
-    let parsed: Value = nbtx::from_string(&text)?;
+    let parsed: Value = nbt::from_string(&text)?;
     assert_eq!(parsed, item);
     println!("\nparsed back into an identical `Value`");
 
@@ -63,9 +63,9 @@ fn main() -> Result<(), nbtx::Error> {
         Count : 64B ,
         tag : { Damage : 0S , },
     }"#;
-    let lenient: Value = nbtx::from_string(hand_written)?;
+    let lenient: Value = nbt::from_string(hand_written)?;
     println!("\nhand-written SNBT with spaces, trailing commas and `64B`:");
-    println!("  parsed to {}", nbtx::to_string(&lenient)?);
+    println!("  parsed to {}", nbt::to_string(&lenient)?);
 
     // Derived structs work the same way, which makes SNBT a convenient
     // debugging printer for your own types.
@@ -82,17 +82,17 @@ fn main() -> Result<(), nbtx::Error> {
         counts: vec![1, 2],
         secret: false,
     };
-    let recipe_text = nbtx::to_string(&recipe)?;
+    let recipe_text = nbt::to_string(&recipe)?;
     println!("\na derived struct as SNBT:\n  {recipe_text}");
-    let recipe_back: Recipe = nbtx::from_string(&recipe_text)?;
+    let recipe_back: Recipe = nbt::from_string(&recipe_text)?;
     assert_eq!(recipe_back, recipe);
     println!("  and back again, unchanged");
 
     // Binary and text are two renderings of one tag tree, so converting is just
     // decode-then-encode. This is the whole of an `nbt2snbt` tool.
-    let binary = nbtx::to_be_bytes(&item)?;
-    let from_binary: Value = nbtx::from_be_bytes(&mut binary.as_slice())?;
-    assert_eq!(nbtx::to_string(&from_binary)?, text);
+    let binary = nbt::to_be_bytes(&item)?;
+    let from_binary: Value = nbt::from_be_bytes(&mut binary.as_slice())?;
+    assert_eq!(nbt::to_string(&from_binary)?, text);
     println!(
         "\n{} bytes of binary NBT and {} characters of SNBT",
         binary.len(),
@@ -106,12 +106,12 @@ fn main() -> Result<(), nbtx::Error> {
     let raw = Value::String(bstr::BString::from(vec![0xff, 0xfe, b'h', b'i']));
     println!(
         "\nnon-UTF-8 strings are rendered lossily: {}",
-        nbtx::to_string(&raw)?
+        nbt::to_string(&raw)?
     );
 
-    // Bad syntax comes back as a typed error, in the same `nbtx::Error` enum the
+    // Bad syntax comes back as a typed error, in the same `nbt::Error` enum the
     // binary codec uses.
-    match nbtx::from_string::<Value>("{unterminated: 1") {
+    match nbt::from_string::<Value>("{unterminated: 1") {
         Ok(value) => unreachable!("must not parse: {value:?}"),
         Err(err) => println!("\nmalformed SNBT: {err}"),
     }

@@ -8,7 +8,7 @@
 #![cfg(feature = "nbt")]
 
 use bstr::BString;
-use nbtx::{Compound, Value, ValueList, from_be_bytes, from_le_bytes, to_be_bytes};
+use nbt::{Compound, Value, ValueList, from_be_bytes, from_le_bytes, to_be_bytes};
 
 fn hex(s: &str) -> Vec<u8> {
     let packed: String = s.split_whitespace().collect();

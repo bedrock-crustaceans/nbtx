@@ -1,4 +1,4 @@
-//! The public surface of [`nbtx::ValueList`], the typed payload of an NBT list.
+//! The public surface of [`nbt::ValueList`], the typed payload of an NBT list.
 //!
 //! `ValueList` exists to make two wire-format facts un-representable in Rust: a
 //! list cannot mix tags, and an *empty* list still names the element type it
@@ -12,7 +12,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use bstr::BString;
-use nbtx::{Compound, Error, FieldType, Value, ValueList};
+use nbt::{Compound, Error, FieldType, Value, ValueList};
 
 fn compound(key: &str, value: Value) -> Compound {
     Compound::from_iter([(BString::from(key), value)])

@@ -26,7 +26,7 @@
 
 use bstr::BString;
 use facet::Facet;
-use nbtx::{
+use nbt::{
     Compound, Error, FieldType, Value, ValueList, from_be_bytes, from_le_bytes, from_varint_bytes,
     to_be_bytes, to_le_bytes, to_varint_bytes,
 };
@@ -373,7 +373,7 @@ fn empty_tag_end_list_decodes_to_end() {
 // decode path: `reflect.MakeSlice`/`make([]T, n)` with a negative `int(int32)`
 // **panics** at runtime rather than returning an `error` (`decode.go:375-379`,
 // `333-342`) — a real crash, not a graceful failure. pmmp instead treats a
-// negative `readInt()` length as silently empty (`$size > 0` is false). nbtx
+// negative `readInt()` length as silently empty (`$size > 0` is false). nbt
 // must do neither: negative and huge lengths are refused with `Err`, never a
 // panic and never an unbounded allocation (the decoder's byte-budgeted
 // preallocation cap bounds the read-ahead buffer regardless of the claimed
@@ -508,26 +508,26 @@ fn alt_list_compound_chain(n: usize) -> Value {
 
 #[test]
 fn nested_list_depth_boundary_matches_max_depth_on_write_and_read() {
-    let at_limit = Value::List(nested_int_list(nbtx::MAX_DEPTH));
-    let over_limit = Value::List(nested_int_list(nbtx::MAX_DEPTH + 1));
+    let at_limit = Value::List(nested_int_list(nbt::MAX_DEPTH));
+    let over_limit = Value::List(nested_int_list(nbt::MAX_DEPTH + 1));
 
     // Write side: exactly MAX_DEPTH containers still encodes, byte-identically
     // to the hand-built vector; one container further is refused.
     let bytes = to_be_bytes(&at_limit).expect("MAX_DEPTH nested lists must still encode");
-    assert_eq!(bytes, nested_int_list_bytes(nbtx::MAX_DEPTH));
+    assert_eq!(bytes, nested_int_list_bytes(nbt::MAX_DEPTH));
     assert!(
         matches!(to_be_bytes(&over_limit), Err(Error::MaxDepthExceeded(_))),
         "one list past MAX_DEPTH must be refused on write"
     );
 
     // Read side, built independently of the encoder.
-    let at_limit_bytes = nested_int_list_bytes(nbtx::MAX_DEPTH);
+    let at_limit_bytes = nested_int_list_bytes(nbt::MAX_DEPTH);
     assert_eq!(
         from_be_bytes::<Value>(&mut at_limit_bytes.as_slice()).unwrap(),
         at_limit,
         "a document exactly at MAX_DEPTH must still decode"
     );
-    let over_limit_bytes = nested_int_list_bytes(nbtx::MAX_DEPTH + 1);
+    let over_limit_bytes = nested_int_list_bytes(nbt::MAX_DEPTH + 1);
     assert!(
         matches!(
             from_be_bytes::<Value>(&mut over_limit_bytes.as_slice()),
@@ -539,8 +539,8 @@ fn nested_list_depth_boundary_matches_max_depth_on_write_and_read() {
 
 #[test]
 fn alternating_list_compound_depth_boundary_matches_max_depth() {
-    let at_limit = alt_list_compound_chain(nbtx::MAX_DEPTH);
-    let over_limit = alt_list_compound_chain(nbtx::MAX_DEPTH + 1);
+    let at_limit = alt_list_compound_chain(nbt::MAX_DEPTH);
+    let over_limit = alt_list_compound_chain(nbt::MAX_DEPTH + 1);
 
     let bytes = to_be_bytes(&at_limit)
         .expect("MAX_DEPTH alternating List/Compound containers must still encode");
@@ -601,13 +601,13 @@ fn value_list_vec_and_option_fields_round_trip_through_binary_snbt_and_value() {
 
         #[cfg(feature = "snbt")]
         {
-            let text = nbtx::to_string(s).unwrap();
-            let back: WithLists = nbtx::from_string(&text).unwrap();
+            let text = nbt::to_string(s).unwrap();
+            let back: WithLists = nbt::from_string(&text).unwrap();
             assert_eq!(&back, s, "SNBT round-trip");
         }
 
-        let value = nbtx::to_value(s).unwrap();
-        let back: WithLists = nbtx::from_value(value).unwrap();
+        let value = nbt::to_value(s).unwrap();
+        let back: WithLists = nbt::from_value(value).unwrap();
         assert_eq!(&back, s, "to_value/from_value round-trip");
     }
 }
@@ -631,15 +631,15 @@ fn empty_typed_list_field_survives_binary_but_snbt_loses_the_element_type() {
     assert_eq!(back.items, ValueList::Short(vec![]));
     assert_eq!(back.items.element_type(), FieldType::Short);
 
-    let value = nbtx::to_value(&s).unwrap();
-    let back: S = nbtx::from_value(value).unwrap();
+    let value = nbt::to_value(&s).unwrap();
+    let back: S = nbt::from_value(value).unwrap();
     assert_eq!(back.items, ValueList::Short(vec![]));
 
     #[cfg(feature = "snbt")]
     {
-        let text = nbtx::to_string(&s).unwrap();
+        let text = nbt::to_string(&s).unwrap();
         assert_eq!(text, "{items:[]}");
-        let back: S = nbtx::from_string(&text).unwrap();
+        let back: S = nbt::from_string(&text).unwrap();
         assert_eq!(
             back.items,
             ValueList::End,
@@ -671,12 +671,12 @@ fn mixed_vec_value_field_is_rejected_by_every_writer() {
         Err(Error::HeterogeneousList { .. })
     ));
     assert!(matches!(
-        nbtx::to_value(&s),
+        nbt::to_value(&s),
         Err(Error::HeterogeneousList { .. })
     ));
     #[cfg(feature = "snbt")]
     assert!(matches!(
-        nbtx::to_string(&s),
+        nbt::to_string(&s),
         Err(Error::HeterogeneousList { .. })
     ));
 }
@@ -710,7 +710,7 @@ mod snbt_lists {
     #[test]
     fn heterogeneous_list_literals_are_rejected() {
         for text in ["{a:[1,2b]}", "{a:[1b,2]}", r#"{a:["a",1]}"#, "{a:[{},[]]}"] {
-            let res: Result<Value, _> = nbtx::from_string(text);
+            let res: Result<Value, _> = nbt::from_string(text);
             assert!(
                 matches!(res, Err(Error::HeterogeneousList { .. })),
                 "{text}: expected HeterogeneousList, got {res:?}"
@@ -721,7 +721,7 @@ mod snbt_lists {
     /// Only the *outer* element type has to agree; the inner lists may differ.
     #[test]
     fn list_of_differently_typed_inner_lists_parses() {
-        let v: Value = nbtx::from_string(r#"{a:[[1b],["x"],[]]}"#).unwrap();
+        let v: Value = nbt::from_string(r#"{a:[[1b],["x"],[]]}"#).unwrap();
         assert_eq!(
             get(&v, "a"),
             &Value::List(ValueList::List(vec![
@@ -734,7 +734,7 @@ mod snbt_lists {
 
     #[test]
     fn list_of_compounds_parses() {
-        let v: Value = nbtx::from_string("{a:[{a:1},{}]}").unwrap();
+        let v: Value = nbt::from_string("{a:[{a:1},{}]}").unwrap();
         assert_eq!(
             get(&v, "a"),
             &Value::List(ValueList::Compound(vec![
@@ -746,13 +746,13 @@ mod snbt_lists {
 
     #[test]
     fn empty_list_literal_parses_as_end() {
-        let v: Value = nbtx::from_string("{a:[]}").unwrap();
+        let v: Value = nbt::from_string("{a:[]}").unwrap();
         assert_eq!(get(&v, "a"), &Value::List(ValueList::End));
     }
 
     #[test]
     fn list_of_two_empty_lists_parses_as_list_of_end() {
-        let v: Value = nbtx::from_string("{a:[[],[]]}").unwrap();
+        let v: Value = nbt::from_string("{a:[[],[]]}").unwrap();
         assert_eq!(
             get(&v, "a"),
             &Value::List(ValueList::List(vec![ValueList::End, ValueList::End]))
@@ -790,9 +790,9 @@ mod snbt_lists {
             (ValueList::End, "[]"),
         ];
         for (list, expected) in cases {
-            let text = nbtx::to_string(&list).unwrap();
+            let text = nbt::to_string(&list).unwrap();
             assert_eq!(text, expected, "{list:?} rendered wrong");
-            let back: ValueList = nbtx::from_string(&text).unwrap();
+            let back: ValueList = nbt::from_string(&text).unwrap();
             assert_eq!(back, list, "{expected} did not parse back equal");
         }
     }
@@ -852,21 +852,21 @@ fn into_values_yields_the_right_value_tag_for_every_variant() {
 #[test]
 fn from_value_into_vec_i16_accepts_a_matching_typed_list() {
     let v = Value::List(ValueList::Short(vec![1, 2, 3]));
-    let back: Vec<i16> = nbtx::from_value(v).unwrap();
+    let back: Vec<i16> = nbt::from_value(v).unwrap();
     assert_eq!(back, vec![1, 2, 3]);
 }
 
 #[test]
 fn from_value_into_vec_vec_u8_accepts_a_list_of_byte_arrays() {
     let v = Value::List(ValueList::ByteArray(vec![vec![1, 2], vec![]]));
-    let back: Vec<Vec<u8>> = nbtx::from_value(v).unwrap();
+    let back: Vec<Vec<u8>> = nbt::from_value(v).unwrap();
     assert_eq!(back, vec![vec![1, 2], vec![]]);
 }
 
 #[test]
 fn from_value_into_vec_i8_rejects_a_list_of_int_as_unexpected_type() {
     let v = Value::List(ValueList::Int(vec![1]));
-    let err = nbtx::from_value::<Vec<i8>>(v).unwrap_err();
+    let err = nbt::from_value::<Vec<i8>>(v).unwrap_err();
     assert!(
         matches!(err, Error::UnexpectedType(_)),
         "expected UnexpectedType, got {err:?}"

@@ -4,15 +4,15 @@
 //!
 //! `cargo run --example structs`
 //!
-//! nbtx has no schema language and no attribute soup: the Rust type *is* the
+//! nbt has no schema language and no attribute soup: the Rust type *is* the
 //! schema. The trade-off is that a few NBT tags share a Rust type, so a derived
-//! struct cannot express them all — use `nbtx::Value` (see `examples/value.rs`)
+//! struct cannot express them all — use `nbt::Value` (see `examples/value.rs`)
 //! when you need one-to-one tag fidelity.
 
 use std::collections::HashMap;
 
 use facet::Facet;
-use nbtx::Value;
+use nbt::Value;
 
 /// One field per NBT tag reachable from a derived struct.
 ///
@@ -39,7 +39,7 @@ struct EveryTag {
 }
 
 /// A nested struct is just a nested `Compound` tag; nesting has no special
-/// syntax and no depth limit short of [`nbtx::MAX_DEPTH`].
+/// syntax and no depth limit short of [`nbt::MAX_DEPTH`].
 #[derive(Facet, Debug, PartialEq)]
 struct Coordinates {
     x: f64,
@@ -51,8 +51,8 @@ struct Coordinates {
 /// *key*, which is how a snake_case Rust struct models a camelCase file.
 ///
 /// A container-level `#[facet(rename = "...")]` has no effect on the binary wire
-/// format: nbtx always writes an empty root name, so the bytes never depend on
-/// a Rust type name. `nbtx::Named` is the way to write a real root name — see
+/// format: nbt always writes an empty root name, so the bytes never depend on
+/// a Rust type name. `nbt::Named` is the way to write a real root name — see
 /// `examples/named_root.rs`.
 #[derive(Facet, Debug, PartialEq)]
 #[facet(rename_all = "camelCase")]
@@ -64,14 +64,14 @@ struct ServerEntry {
     accept_textures: Option<bool>,
 }
 
-/// An enum states how its variants are written, and **must**: nbtx has no
+/// An enum states how its variants are written, and **must**: nbt has no
 /// default for it, because the wire form of an enum is part of a document's
 /// schema and a default would let a Rust-side edit change it silently.
 ///
 /// `variant_as(str)` is the readable form — the variant's name as a `String`
 /// tag — and honours `#[facet(rename = "...")]` on a variant.
 #[derive(Facet, Debug, PartialEq)]
-#[facet(nbtx::variant_as(str))]
+#[facet(nbt::variant_as(str))]
 #[repr(u8)]
 enum GameMode {
     Survival,
@@ -84,7 +84,7 @@ enum GameMode {
 /// `Long`. Give the variants explicit numbers to pin the values a document uses;
 /// the wire width is independent of the `#[repr(...)]` Rust needs to store them.
 #[derive(Facet, Debug, PartialEq)]
-#[facet(nbtx::variant_as(u8))]
+#[facet(nbt::variant_as(u8))]
 #[repr(u8)]
 enum Difficulty {
     Peaceful = 0,
@@ -99,7 +99,7 @@ struct WorldSettings {
     difficulty: Difficulty,
 }
 
-fn main() -> Result<(), nbtx::Error> {
+fn main() -> Result<(), nbt::Error> {
     let every = EveryTag {
         a_bool: true,
         a_byte: -3,
@@ -121,12 +121,12 @@ fn main() -> Result<(), nbtx::Error> {
         },
     };
 
-    let bytes = nbtx::to_be_bytes(&every)?;
+    let bytes = nbt::to_be_bytes(&every)?;
 
     // Decoding the same bytes a second time into a `Value` is the easiest way
     // to see what the derive actually emitted: `Value` keeps the exact tag of
     // every node, so it doubles as an inspection tool for your own schemas.
-    let inspected: Value = nbtx::from_be_bytes(&mut bytes.as_slice())?;
+    let inspected: Value = nbt::from_be_bytes(&mut bytes.as_slice())?;
     println!("what the derive produced, field by field:");
     for (key, value) in inspected.as_compound().expect("a struct is a compound") {
         println!(
@@ -136,7 +136,7 @@ fn main() -> Result<(), nbtx::Error> {
         );
     }
 
-    let back: EveryTag = nbtx::from_be_bytes(&mut bytes.as_slice())?;
+    let back: EveryTag = nbt::from_be_bytes(&mut bytes.as_slice())?;
     assert_eq!(back, every);
     println!("\n{} bytes, round-trips exactly", bytes.len());
 
@@ -151,8 +151,8 @@ fn main() -> Result<(), nbtx::Error> {
             accept_textures: None,
         },
     ] {
-        let encoded = nbtx::to_be_bytes(&entry)?;
-        let keys: Value = nbtx::from_be_bytes(&mut encoded.as_slice())?;
+        let encoded = nbt::to_be_bytes(&entry)?;
+        let keys: Value = nbt::from_be_bytes(&mut encoded.as_slice())?;
         let keys: Vec<_> = keys
             .as_compound()
             .expect("a struct is a compound")
@@ -165,7 +165,7 @@ fn main() -> Result<(), nbtx::Error> {
             entry.accept_textures,
             encoded.len()
         );
-        let decoded: ServerEntry = nbtx::from_be_bytes(&mut encoded.as_slice())?;
+        let decoded: ServerEntry = nbt::from_be_bytes(&mut encoded.as_slice())?;
         assert_eq!(decoded, entry);
     }
 
@@ -186,8 +186,8 @@ fn main() -> Result<(), nbtx::Error> {
             ("height".to_owned(), Value::Int(3)),
         ]),
     };
-    let encoded = nbtx::to_be_bytes(&block)?;
-    let decoded: Block = nbtx::from_be_bytes(&mut encoded.as_slice())?;
+    let encoded = nbt::to_be_bytes(&block)?;
+    let decoded: Block = nbt::from_be_bytes(&mut encoded.as_slice())?;
     println!("\ndynamic keys via a map field: {decoded:?}");
 
     // An enum field: one written as text, one as a number, in the same struct.
@@ -195,8 +195,8 @@ fn main() -> Result<(), nbtx::Error> {
         game_mode: GameMode::Creative,
         difficulty: Difficulty::Hard,
     };
-    let encoded = nbtx::to_be_bytes(&settings)?;
-    let inspected: Value = nbtx::from_be_bytes(&mut encoded.as_slice())?;
+    let encoded = nbt::to_be_bytes(&settings)?;
+    let inspected: Value = nbt::from_be_bytes(&mut encoded.as_slice())?;
     println!("\nenum fields, in the form each one declared:");
     for (key, value) in inspected.as_compound().expect("a struct is a compound") {
         println!(
@@ -205,7 +205,7 @@ fn main() -> Result<(), nbtx::Error> {
             tag_name(value)
         );
     }
-    let decoded: WorldSettings = nbtx::from_be_bytes(&mut encoded.as_slice())?;
+    let decoded: WorldSettings = nbt::from_be_bytes(&mut encoded.as_slice())?;
     assert_eq!(decoded, settings);
 
     println!("\nwhat a derived struct cannot express:");
@@ -214,7 +214,7 @@ fn main() -> Result<(), nbtx::Error> {
     // `IntArray` (tag 11) survives only through `Value`.
     println!("  * `List` of `Int` vs `IntArray` — both are `Vec<i32>`");
     println!("  * enums carrying data — unsupported; unit variants do round-trip,");
-    println!("    in whichever form `#[facet(nbtx::variant_as(...))]` declares");
+    println!("    in whichever form `#[facet(nbt::variant_as(...))]` declares");
     println!("  * a `String` field rejects non-UTF-8 bytes — use `bstr::BString`");
     println!("    (see `examples/non_utf8.rs`)");
 

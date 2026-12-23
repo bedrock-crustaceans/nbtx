@@ -4,8 +4,8 @@
 
 use bstr::BString;
 use facet::Facet;
-use nbtx::Compound;
-use nbtx::{
+use nbt::Compound;
+use nbt::{
     Value, from_be_bytes, from_le_bytes, from_varint_bytes, to_be_bytes, to_le_bytes,
     to_varint_bytes,
 };
@@ -231,7 +231,7 @@ fn read_write_player() {
     // Unknown keys are rejected by default, so opt this struct out explicitly.
     #[derive(Facet, Debug, PartialEq)]
     #[facet(rename_all = "PascalCase")]
-    #[facet(nbtx::allow_unknown_fields)]
+    #[facet(nbt::allow_unknown_fields)]
     struct Player {
         pos: [f64; 3],
         motion: [f64; 3],
@@ -266,7 +266,7 @@ fn servers_dat_struct_decode() {
     // `servers.dat` entries carry a `hidden` key this struct does not model.
     #[derive(Facet, Debug, Clone)]
     #[facet(rename_all = "camelCase")]
-    #[facet(nbtx::allow_unknown_fields)]
+    #[facet(nbt::allow_unknown_fields)]
     struct ServerDatItem {
         icon: Option<String>,
         ip: String,
@@ -284,7 +284,7 @@ fn servers_dat_struct_decode() {
 #[test]
 fn unit_enum_field_roundtrips() {
     #[derive(Facet, Debug, Clone, PartialEq)]
-    #[facet(nbtx::variant_as(str))]
+    #[facet(nbt::variant_as(str))]
     #[repr(u8)]
     enum Mode {
         Survival,
@@ -353,7 +353,7 @@ fn unknown_compound_key_is_rejected_when_decoding_into_a_struct() {
     let err = from_le_bytes::<S>(&mut bytes.as_slice())
         .expect_err("the unmatched key 'b' must be rejected");
     match err {
-        nbtx::Error::UnknownField(e) => {
+        nbt::Error::UnknownField(e) => {
             assert_eq!(e.field(), "b");
             assert_eq!(e.container(), "S");
         }
@@ -362,13 +362,13 @@ fn unknown_compound_key_is_rejected_when_decoding_into_a_struct() {
 }
 
 /// The opt-out: an otherwise identical struct carrying
-/// `#[facet(nbtx::allow_unknown_fields)]` silently skips the unmatched key,
-/// which is what nbtx did unconditionally before 4.0. Deny is the default; this
+/// `#[facet(nbt::allow_unknown_fields)]` silently skips the unmatched key,
+/// which is what nbt did unconditionally before 4.0. Deny is the default; this
 /// attribute is the only way back to lenient decoding.
 #[test]
 fn unknown_compound_key_is_skipped_with_allow_unknown_fields() {
     #[derive(Facet, Debug)]
-    #[facet(nbtx::allow_unknown_fields)]
+    #[facet(nbt::allow_unknown_fields)]
     struct S {
         #[facet(rename = "a")]
         a: i32,
@@ -386,7 +386,7 @@ fn unknown_compound_key_is_skipped_with_allow_unknown_fields() {
 #[test]
 fn allow_unknown_fields_skips_nested_payloads() {
     #[derive(Facet, Debug)]
-    #[facet(nbtx::allow_unknown_fields)]
+    #[facet(nbt::allow_unknown_fields)]
     struct S {
         #[facet(rename = "a")]
         a: i32,

@@ -13,7 +13,7 @@
 
 use byteorder::BigEndian;
 use facet::Facet;
-use nbtx::Value;
+use nbt::Value;
 
 const SERVERS_DAT: &[u8] = include_bytes!("servers.dat");
 
@@ -27,7 +27,7 @@ struct ServerList {
 ///
 /// Every key the file actually contains is modelled here, so no escape hatch is
 /// needed: unknown keys are rejected by default. If you only want a subset, say
-/// so explicitly with `#[facet(nbtx::allow_unknown_fields)]` — see
+/// so explicitly with `#[facet(nbt::allow_unknown_fields)]` — see
 /// `examples/unknown_fields.rs`.
 #[derive(Facet, Debug)]
 #[facet(rename_all = "camelCase")]
@@ -37,7 +37,7 @@ struct ServerEntry {
     /// A base64 PNG. Present for most entries, absent for hand-added ones,
     /// hence `Option`.
     icon: Option<String>,
-    /// NBT has no boolean tag; the game writes 0 or 1 as a Byte and nbtx maps a
+    /// NBT has no boolean tag; the game writes 0 or 1 as a Byte and nbt maps a
     /// Rust `bool` onto it. Only `0x01` decodes as `true`, matching Bedrock's
     /// reference decoder.
     hidden: bool,
@@ -46,10 +46,10 @@ struct ServerEntry {
     accept_textures: Option<bool>,
 }
 
-fn main() -> Result<(), nbtx::Error> {
+fn main() -> Result<(), nbt::Error> {
     println!("{} bytes of big-endian NBT\n", SERVERS_DAT.len());
 
-    let list: ServerList = nbtx::from_bytes::<BigEndian, _>(&mut &SERVERS_DAT[..])?;
+    let list: ServerList = nbt::from_bytes::<BigEndian, _>(&mut &SERVERS_DAT[..])?;
     for entry in &list.servers {
         println!("{}", entry.name);
         println!("  address:  {}", entry.ip);
@@ -69,8 +69,8 @@ fn main() -> Result<(), nbtx::Error> {
     // every tag and, under the default `preserve_order` feature, the on-disk key
     // order, re-encoding reproduces the original file exactly. That byte
     // identity is the strongest evidence that nothing was lost in between.
-    let dynamic: Value = nbtx::from_bytes::<BigEndian, _>(&mut &SERVERS_DAT[..])?;
-    let reencoded = nbtx::to_bytes::<BigEndian>(&dynamic)?;
+    let dynamic: Value = nbt::from_bytes::<BigEndian, _>(&mut &SERVERS_DAT[..])?;
+    let reencoded = nbt::to_bytes::<BigEndian>(&dynamic)?;
     println!("\nschemaless view:");
     describe(&dynamic, 1);
     println!(

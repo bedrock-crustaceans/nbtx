@@ -17,8 +17,8 @@
 #![cfg(feature = "nbt")]
 
 use bstr::BString;
-use nbtx::ValueList;
-use nbtx::{
+use nbt::ValueList;
+use nbt::{
     Compound, Value, from_be_bytes, from_le_bytes, from_varint_bytes, to_be_bytes, to_le_bytes,
     to_varint_bytes,
 };
@@ -126,7 +126,7 @@ fn zero_and_minus_one_zigzag_in_the_expected_direction() {
 }
 
 /// A varint's *width* is the property that silently regresses: a wrong shift
-/// still round-trips through nbtx's own reader while producing bytes no other
+/// still round-trips through nbt's own reader while producing bytes no other
 /// implementation accepts. These are the exact values at which the zigzagged
 /// payload crosses each seven-bit boundary.
 #[test]
@@ -445,7 +445,7 @@ fn boundary_floats_survive_inside_a_list() {
 /// variant is the one whose read path carries the explicit ceiling.
 #[test]
 fn a_string_of_exactly_max_len_encodes_and_decodes_in_every_variant() {
-    let s = BString::from(vec![b'z'; nbtx::MAX_STRING_LEN]);
+    let s = BString::from(vec![b'z'; nbt::MAX_STRING_LEN]);
     let doc = root("s", Value::String(s.clone()));
 
     macro_rules! check {
@@ -460,7 +460,7 @@ fn a_string_of_exactly_max_len_encodes_and_decodes_in_every_variant() {
     // One byte more is refused everywhere, not only on the big-endian path.
     let over = root(
         "s",
-        Value::String(BString::from(vec![b'z'; nbtx::MAX_STRING_LEN + 1])),
+        Value::String(BString::from(vec![b'z'; nbt::MAX_STRING_LEN + 1])),
     );
     assert!(to_be_bytes(&over).is_err());
     assert!(to_le_bytes(&over).is_err());

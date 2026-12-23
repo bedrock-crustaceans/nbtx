@@ -5,10 +5,10 @@
 //!
 //! Every other example builds on this one. If you only read one, read this.
 
-// `facet` is a direct dependency, pinned to the same git commit nbtx pins (see
+// `facet` is a direct dependency, pinned to the same git commit nbt pins (see
 // its Cargo.toml). It has to be: `#[derive(Facet)]` expands to `::facet::`
 // paths, so the deriving crate needs facet in scope itself — and it must be the
-// *same* rev, or the derived impl targets a different trait than nbtx's bounds.
+// *same* rev, or the derived impl targets a different trait than nbt's bounds.
 use facet::Facet;
 
 /// A field's Rust type decides its NBT tag: `String` becomes a `String` tag,
@@ -20,7 +20,7 @@ struct Player {
     health: f32,
 }
 
-fn main() -> Result<(), nbtx::Error> {
+fn main() -> Result<(), nbt::Error> {
     let player = Player {
         name: "Steve".to_owned(),
         level: 42,
@@ -31,7 +31,7 @@ fn main() -> Result<(), nbtx::Error> {
     // Java Edition and by most `.nbt` files found in the wild. Bedrock uses
     // `to_le_bytes` on disk and `to_varint_bytes` on the network — same API,
     // see `examples/endianness.rs`.
-    let bytes = nbtx::to_be_bytes(&player)?;
+    let bytes = nbt::to_be_bytes(&player)?;
     println!("{} encoded to {} bytes of NBT:", player.name, bytes.len());
     println!("  {}", hex(&bytes));
 
@@ -39,7 +39,7 @@ fn main() -> Result<(), nbtx::Error> {
     // a `File` or a network socket would too. The target type is inferred from
     // the binding, and must be spelled out somewhere because nothing in the
     // byte stream says which Rust struct it belongs to.
-    let decoded: Player = nbtx::from_be_bytes(&mut bytes.as_slice())?;
+    let decoded: Player = nbt::from_be_bytes(&mut bytes.as_slice())?;
     println!("decoded back: {decoded:?}");
 
     assert_eq!(decoded, player);

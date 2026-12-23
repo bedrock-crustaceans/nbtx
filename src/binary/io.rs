@@ -14,9 +14,9 @@ use crate::value::Compound;
 use byteorder::{BigEndian, LittleEndian, ReadBytesExt, WriteBytesExt};
 use integer_encoding::{VarIntReader, VarIntWriter};
 
+use crate::binary::mutf8;
+use crate::binary::source::Budget;
 use crate::error::{InvalidVarint, StringLengthExceeded, UnexpectedEnd};
-use crate::nbt::mutf8;
-use crate::nbt::source::Budget;
 use crate::{EndiannessImpl, Error, FieldType, MAX_STRING_LEN, Value, ValueList, Variant};
 
 /// Upper bound, **in bytes**, on how much capacity a single reservation may

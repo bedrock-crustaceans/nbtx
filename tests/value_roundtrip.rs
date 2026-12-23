@@ -1,10 +1,10 @@
-//! Integration tests for the dynamic [`nbtx::Value`] codec.
+//! Integration tests for the dynamic [`nbt::Value`] codec.
 
 #![cfg(feature = "nbt")]
 
 use bstr::BString;
-use nbtx::Compound;
-use nbtx::{
+use nbt::Compound;
+use nbt::{
     Value, ValueList, from_be_bytes, from_le_bytes, from_varint_bytes, to_be_bytes, to_le_bytes,
     to_varint_bytes,
 };
@@ -173,7 +173,7 @@ fn value_mixed_arrays_no_cross_contamination() {
 fn heterogeneous_list_errors_without_dropping_keys() {
     let err = ValueList::try_from(vec![Value::Byte(1), Value::Int(300)]);
     assert!(
-        matches!(err, Err(nbtx::Error::HeterogeneousList { .. })),
+        matches!(err, Err(nbt::Error::HeterogeneousList { .. })),
         "expected HeterogeneousList error, got {err:?}"
     );
 
@@ -214,7 +214,7 @@ fn varint_boundary_values() {
 #[test]
 fn deeply_nested_and_large_array_roundtrip() {
     let mut deep = Value::Byte(1);
-    for _ in 0..nbtx::MAX_DEPTH - 2 {
+    for _ in 0..nbt::MAX_DEPTH - 2 {
         deep = Value::Compound(Compound::from([("n".into(), deep)]));
     }
     let large = Value::IntArray((0..50_000).collect());

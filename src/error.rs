@@ -2,7 +2,7 @@ use thiserror::Error;
 
 use crate::FieldType;
 
-/// Convenient type definition for `Result<T, nbtx::Error>`.
+/// Convenient type definition for `Result<T, nbt::Error>`.
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// The type tag was out of range.
@@ -399,13 +399,13 @@ impl StringLengthExceeded {
 /// A compound key was found that the target struct has no field for.
 ///
 /// Unknown keys are rejected by default so that schema drift cannot silently
-/// discard data. Opt a struct out with `#[facet(nbtx::allow_unknown_fields)]`.
+/// discard data. Opt a struct out with `#[facet(nbt::allow_unknown_fields)]`.
 ///
 /// Raised by every codec — the binary one (`nbt`), the textual one (`snbt`) and
 /// [`from_value`](crate::from_value) — so it is always available.
 #[derive(Error, Debug, Clone)]
 #[error(
-    "unknown field `{field}` while deserializing `{container}` (add `#[facet(nbtx::allow_unknown_fields)]` to skip unknown keys)"
+    "unknown field `{field}` while deserializing `{container}` (add `#[facet(nbt::allow_unknown_fields)]` to skip unknown keys)"
 )]
 pub struct UnknownField {
     /// The compound key that did not match any field.
@@ -428,12 +428,12 @@ impl UnknownField {
     }
 }
 
-/// An enum was used with nbtx without declaring how its variants are written.
+/// An enum was used with nbt without declaring how its variants are written.
 ///
-/// Every enum nbtx encodes or decodes must carry the container attribute
-/// `#[facet(nbtx::variant_as(<mode>))]`, where `<mode>` is one of `u8`, `i8`,
+/// Every enum nbt encodes or decodes must carry the container attribute
+/// `#[facet(nbt::variant_as(<mode>))]`, where `<mode>` is one of `u8`, `i8`,
 /// `u16`, `i16`, `u32`, `i32`, `u64`, `i64` or `str`. There is no default: the
-/// wire form of an enum is part of a document's schema, so nbtx will not guess
+/// wire form of an enum is part of a document's schema, so nbt will not guess
 /// one. See [`variant_as`](crate::Attr::VariantAs) for the full description.
 ///
 /// Raised by every codec — the binary one (`nbt`), the textual one (`snbt`) and
@@ -441,7 +441,7 @@ impl UnknownField {
 /// time it inspects the enum's shape, so it is always available.
 #[derive(Error, Debug, Clone)]
 #[error(
-    "enum `{container}` has no `#[facet(nbtx::variant_as(...))]` attribute; add one naming the wire form of its variants (`u8`, `i8`, `u16`, `i16`, `u32`, `i32`, `u64`, `i64` or `str`)"
+    "enum `{container}` has no `#[facet(nbt::variant_as(...))]` attribute; add one naming the wire form of its variants (`u8`, `i8`, `u16`, `i16`, `u32`, `i32`, `u64`, `i64` or `str`)"
 )]
 pub struct MissingVariantAs {
     /// The name of the enum that is missing the attribute.
@@ -457,14 +457,14 @@ impl MissingVariantAs {
 }
 
 /// A variant's discriminant does not fit the width its enum declared with
-/// `#[facet(nbtx::variant_as(<mode>))]`.
+/// `#[facet(nbt::variant_as(<mode>))]`.
 ///
 /// Truncating it would write a number that decodes as a *different* variant (or
 /// as none at all), so the value is refused instead. Either widen the mode or
 /// renumber the variant.
 #[derive(Error, Debug, Clone)]
 #[error(
-    "discriminant {discriminant} of variant `{container}::{variant}` does not fit `#[facet(nbtx::variant_as({mode}))]`"
+    "discriminant {discriminant} of variant `{container}::{variant}` does not fit `#[facet(nbt::variant_as({mode}))]`"
 )]
 pub struct DiscriminantOutOfRange {
     /// The name of the enum the variant belongs to.
@@ -504,12 +504,12 @@ impl DiscriminantOutOfRange {
     }
 }
 
-/// `#[facet(nbtx::lenient_width(...))]` was written somewhere it has no meaning.
+/// `#[facet(nbt::lenient_width(...))]` was written somewhere it has no meaning.
 ///
 /// The attribute widens a *scalar* on decode, so it is only legal on a field
 /// whose leaf type is one of the six NBT scalars (`i8`, `i16`, `i32`, `i64`,
 /// `f32`, `f64`), possibly behind an `Option`, a `Vec` or an array — or on an
-/// enum with an integer `#[facet(nbtx::variant_as(...))]` mode. A struct-typed
+/// enum with an integer `#[facet(nbt::variant_as(...))]` mode. A struct-typed
 /// field, a `Vec<Struct>`, a `bool`, a `String`, a [`Value`](crate::Value) or a
 /// `variant_as(str)` enum has nothing to widen, so the attribute is reported
 /// rather than quietly ignored.
@@ -519,7 +519,7 @@ impl DiscriminantOutOfRange {
 /// type of the item it was written on.
 #[derive(Error, Debug, Clone)]
 #[error(
-    "`{container}::{field}` declares `#[facet(nbtx::lenient_width(...))]`, which only applies to `i8`, `i16`, `i32`, `i64`, `f32` or `f64` (optionally inside an `Option`, `Vec` or array), or to an enum with an integer `variant_as` mode: {reason}"
+    "`{container}::{field}` declares `#[facet(nbt::lenient_width(...))]`, which only applies to `i8`, `i16`, `i32`, `i64`, `f32` or `f64` (optionally inside an `Option`, `Vec` or array), or to an enum with an integer `variant_as` mode: {reason}"
 )]
 pub struct InvalidLenientWidth {
     /// The name of the struct or enum carrying the offending declaration.
@@ -552,18 +552,18 @@ impl InvalidLenientWidth {
     }
 }
 
-/// A value arrived in a tag that `#[facet(nbtx::lenient_width(...))]` allows,
+/// A value arrived in a tag that `#[facet(nbt::lenient_width(...))]` allows,
 /// but does not survive the conversion to the declared type.
 ///
 /// Distinct from [`UnexpectedType`] on purpose: there, the tag itself was never
 /// allowed; here the schema *did* accept the tag, and it is this particular
 /// value that cannot be represented — an `Int` of 300 read into an `i8`, a
 /// `Long` too large for an `f32` to hold exactly, a `Float` of 0.5 read into an
-/// integer. nbtx refuses to truncate, wrap or round, so the value is reported
+/// integer. nbt refuses to truncate, wrap or round, so the value is reported
 /// instead.
 #[derive(Error, Debug, Clone)]
 #[error(
-    "value {value} arrived as {from}, which `#[facet(nbtx::lenient_width(...))]` accepts, but it is not exactly representable as `{target}`"
+    "value {value} arrived as {from}, which `#[facet(nbt::lenient_width(...))]` accepts, but it is not exactly representable as `{target}`"
 )]
 pub struct LenientWidthOutOfRange {
     /// The wire value that could not be converted, as it was rendered.
@@ -825,7 +825,7 @@ pub enum Error {
     /// Raised by every codec (binary, SNBT and [`from_value`](crate::from_value)).
     #[error(transparent)]
     UnknownField(UnknownField),
-    /// An enum did not declare `#[facet(nbtx::variant_as(...))]`.
+    /// An enum did not declare `#[facet(nbt::variant_as(...))]`.
     ///
     /// Raised by every codec (binary, SNBT and the [`Value`](crate::Value)
     /// conversion), on read and on write.
@@ -834,12 +834,12 @@ pub enum Error {
     /// A variant's discriminant did not fit the declared `variant_as` width.
     #[error(transparent)]
     DiscriminantOutOfRange(DiscriminantOutOfRange),
-    /// `#[facet(nbtx::lenient_width(...))]` was written on something it cannot
+    /// `#[facet(nbt::lenient_width(...))]` was written on something it cannot
     /// widen. Raised by every decoder (binary, SNBT and
     /// [`from_value`](crate::from_value)) the first time that item is decoded.
     #[error(transparent)]
     InvalidLenientWidth(InvalidLenientWidth),
-    /// A value arrived in a tag `#[facet(nbtx::lenient_width(...))]` allows, but
+    /// A value arrived in a tag `#[facet(nbt::lenient_width(...))]` allows, but
     /// is not exactly representable as the declared type.
     #[error(transparent)]
     LenientWidthOutOfRange(LenientWidthOutOfRange),
@@ -865,7 +865,7 @@ impl From<std::io::Error> for Error {
         #[cfg(feature = "nbt")]
         if let Some(exhausted) = value
             .get_ref()
-            .and_then(|e| e.downcast_ref::<crate::nbt::source::InputExhausted>())
+            .and_then(|e| e.downcast_ref::<crate::binary::source::InputExhausted>())
         {
             return Error::InputSizeExceeded { max: exhausted.0 };
         }

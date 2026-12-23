@@ -2,13 +2,13 @@
 //!
 //! Three bounds, each with a technical reason for its value:
 //!
-//! * [`nbtx::MAX_DEPTH`] (128 nested containers) — the decoders and encoders are
+//! * [`nbt::MAX_DEPTH`] (128 nested containers) — the decoders and encoders are
 //!   recursive, and a Rust stack overflow **aborts the process** (SIGABRT)
 //!   rather than unwinding into a catchable error. Without a bound, a few
 //!   kilobytes of nested `TAG_List`s kill any process that parses them. 128 is
 //!   far past anything a real document needs while keeping the recursion inside
 //!   a 1 MiB stack even unoptimised (`tests/small_stack.rs`).
-//! * [`nbtx::MAX_STRING_LEN`] (32767 = `i16::MAX`) — the big/little-endian
+//! * [`nbt::MAX_STRING_LEN`] (32767 = `i16::MAX`) — the big/little-endian
 //!   variants prefix strings with a `u16`, so a longer string cannot be
 //!   represented; writing one would wrap the prefix and emit a stream that
 //!   silently decodes as something else. The varint variant has no such natural
@@ -24,7 +24,7 @@
 #![cfg(feature = "nbt")]
 
 use bstr::BString;
-use nbtx::{
+use nbt::{
     Compound, Value, from_be_bytes, from_le_bytes, from_varint_bytes, to_be_bytes, to_le_bytes,
     to_varint_bytes,
 };
@@ -132,7 +132,7 @@ fn overlong_varints_report_invalid_varint_on_every_path() {
         let err = from_varint_bytes::<Value>(&mut bytes.as_slice())
             .expect_err(&format!("{label}: an overlong varint must be rejected"));
         assert!(
-            matches!(err, nbtx::Error::InvalidVarint(_)),
+            matches!(err, nbt::Error::InvalidVarint(_)),
             "{label}: expected InvalidVarint, got {err:?}"
         );
     }
@@ -265,11 +265,11 @@ fn oversized_string_is_refused_and_max_len_still_encodes() {
     let value = compound([("s", Value::String(BString::from(vec![b'a'; 70_000])))]);
     let err = to_be_bytes(&value).expect_err("a 70000-byte string must be refused");
     assert!(
-        matches!(err, nbtx::Error::StringLengthExceeded(_)),
+        matches!(err, nbt::Error::StringLengthExceeded(_)),
         "got {err:?}"
     );
 
-    let ok = BString::from(vec![b'a'; nbtx::MAX_STRING_LEN]);
+    let ok = BString::from(vec![b'a'; nbt::MAX_STRING_LEN]);
     let value = compound([("s", Value::String(ok.clone()))]);
     let bytes = to_be_bytes(&value).unwrap();
     let back: Value = from_be_bytes(&mut bytes.as_slice()).unwrap();
@@ -318,7 +318,7 @@ fn deep_nesting_is_rejected_on_decode() {
     let err = from_le_bytes::<Value>(&mut bytes.as_slice())
         .expect_err("2000 nested compounds must be refused");
     assert!(
-        matches!(err, nbtx::Error::MaxDepthExceeded(_)),
+        matches!(err, nbt::Error::MaxDepthExceeded(_)),
         "expected MaxDepthExceeded, got {err:?}"
     );
 }
@@ -343,7 +343,7 @@ fn deep_compound_nesting_is_rejected() {
     let err = from_be_bytes::<Value>(&mut buf.as_slice())
         .expect_err("a depth-bounded reader must reject 700-deep nesting");
     assert!(
-        matches!(err, nbtx::Error::MaxDepthExceeded(_)),
+        matches!(err, nbt::Error::MaxDepthExceeded(_)),
         "got {err:?}"
     );
 }
@@ -366,7 +366,7 @@ fn deep_list_nesting_is_rejected_rather_than_overflowing_the_stack() {
     let err = from_be_bytes::<Value>(&mut buf.as_slice())
         .expect_err("50000 nested lists must be refused");
     assert!(
-        matches!(err, nbtx::Error::MaxDepthExceeded(_)),
+        matches!(err, nbt::Error::MaxDepthExceeded(_)),
         "expected MaxDepthExceeded, got {err:?}"
     );
 }
@@ -391,11 +391,11 @@ fn depth_limit_boundary_is_exactly_max_depth() {
     }
 
     assert!(
-        from_be_bytes::<Value>(&mut nested_lists(nbtx::MAX_DEPTH).as_slice()).is_ok(),
+        from_be_bytes::<Value>(&mut nested_lists(nbt::MAX_DEPTH).as_slice()).is_ok(),
         "a document exactly at MAX_DEPTH must still decode"
     );
     assert!(
-        from_be_bytes::<Value>(&mut nested_lists(nbtx::MAX_DEPTH + 1).as_slice()).is_err(),
+        from_be_bytes::<Value>(&mut nested_lists(nbt::MAX_DEPTH + 1).as_slice()).is_err(),
         "one container past MAX_DEPTH must be rejected"
     );
 }
@@ -445,9 +445,9 @@ fn deeply_nested_huge_list_lengths_are_refused_without_panicking() {
     assert!(
         matches!(
             err,
-            nbtx::Error::UnexpectedEof(_)
-                | nbtx::Error::MaxDepthExceeded(_)
-                | nbtx::Error::NodeCountExceeded { .. }
+            nbt::Error::UnexpectedEof(_)
+                | nbt::Error::MaxDepthExceeded(_)
+                | nbt::Error::NodeCountExceeded { .. }
         ),
         "expected UnexpectedEof, MaxDepthExceeded or NodeCountExceeded, got {err:?}"
     );
@@ -467,9 +467,9 @@ fn deeply_nested_huge_list_of_compounds_is_refused_without_panicking() {
     assert!(
         matches!(
             err,
-            nbtx::Error::UnexpectedEof(_)
-                | nbtx::Error::MaxDepthExceeded(_)
-                | nbtx::Error::NodeCountExceeded { .. }
+            nbt::Error::UnexpectedEof(_)
+                | nbt::Error::MaxDepthExceeded(_)
+                | nbt::Error::NodeCountExceeded { .. }
         ),
         "expected UnexpectedEof, MaxDepthExceeded or NodeCountExceeded, got {err:?}"
     );
@@ -481,11 +481,11 @@ fn deeply_nested_huge_list_of_compounds_is_refused_without_panicking() {
 fn deep_nesting_is_rejected_on_encode() {
     let mut v = Value::Int(1);
     for _ in 0..2000 {
-        v = Value::List(nbtx::ValueList::try_from(vec![v]).expect("a singleton"));
+        v = Value::List(nbt::ValueList::try_from(vec![v]).expect("a singleton"));
     }
     let err = to_le_bytes(&v).expect_err("encoding a 2000-deep list must be refused");
     assert!(
-        matches!(err, nbtx::Error::MaxDepthExceeded(_)),
+        matches!(err, nbt::Error::MaxDepthExceeded(_)),
         "expected MaxDepthExceeded, got {err:?}"
     );
 }
@@ -529,7 +529,7 @@ fn deep_nesting_is_rejected_for_derived_structs() {
             let err = from_le_bytes::<Nest>(&mut bytes.as_slice())
                 .expect_err("a deeply nested derived struct must error, not overflow the stack");
             assert!(
-                matches!(err, nbtx::Error::MaxDepthExceeded(_)),
+                matches!(err, nbt::Error::MaxDepthExceeded(_)),
                 "expected MaxDepthExceeded, got {err:?}"
             );
         })

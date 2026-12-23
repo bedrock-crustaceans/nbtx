@@ -1,6 +1,6 @@
 #![cfg(all(feature = "nbt", feature = "snbt"))]
 
-use nbtx::{MAX_DEPTH, Value, from_le_bytes, to_le_bytes};
+use nbt::{MAX_DEPTH, Value, from_le_bytes, to_le_bytes};
 
 const WINDOWS_MAIN_THREAD_STACK: usize = 1 << 20;
 
@@ -47,6 +47,6 @@ fn a_document_at_max_depth_decodes_and_encodes_on_a_one_mib_stack() {
 fn snbt_at_max_depth_parses_on_a_one_mib_stack() {
     on_small_stack(|| {
         let text = format!("{}{}", "[".repeat(MAX_DEPTH), "]".repeat(MAX_DEPTH));
-        nbtx::from_string::<Value>(&text).unwrap();
+        nbt::from_string::<Value>(&text).unwrap();
     });
 }

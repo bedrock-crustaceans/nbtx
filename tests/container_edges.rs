@@ -11,7 +11,7 @@
 #![cfg(feature = "nbt")]
 
 use bstr::BString;
-use nbtx::{
+use nbt::{
     Compound, Value, ValueList, from_be_bytes, from_le_bytes, from_varint_bytes, to_be_bytes,
     to_le_bytes, to_varint_bytes,
 };
@@ -167,7 +167,7 @@ fn a_heterogeneous_list_is_caught_wherever_the_odd_element_sits() {
         items[bad_at] = Value::Int(0);
         let res = ValueList::try_from(items);
         assert!(
-            matches!(res, Err(nbtx::Error::HeterogeneousList { .. })),
+            matches!(res, Err(nbt::Error::HeterogeneousList { .. })),
             "an Int at index {bad_at} must be caught, got {res:?}"
         );
     }
@@ -182,11 +182,11 @@ fn a_heterogeneous_list_nested_deep_is_still_rejected() {
     let mut inner = ValueList::Byte(vec![1]);
     assert!(matches!(
         inner.push(Value::Short(2)),
-        Err(nbtx::Error::HeterogeneousList { .. })
+        Err(nbt::Error::HeterogeneousList { .. })
     ));
     assert!(matches!(
         ValueList::try_from(vec![Value::Byte(1), Value::Short(2)]),
-        Err(nbtx::Error::HeterogeneousList { .. })
+        Err(nbt::Error::HeterogeneousList { .. })
     ));
     // The refused push left the list untouched, so the document around it is
     // still encodable — the failure is local to the list, not to the document.
@@ -207,15 +207,15 @@ fn a_heterogeneous_list_nested_deep_is_still_rejected() {
 fn containers_of_different_tags_may_not_share_a_list() {
     let doc = ValueList::try_from(vec![Value::List(ValueList::End), comp(&[])]);
     match doc {
-        Err(nbtx::Error::HeterogeneousList { expected, found }) => {
-            assert_eq!(expected, nbtx::FieldType::List);
-            assert_eq!(found, nbtx::FieldType::Compound);
+        Err(nbt::Error::HeterogeneousList { expected, found }) => {
+            assert_eq!(expected, nbt::FieldType::List);
+            assert_eq!(found, nbt::FieldType::Compound);
         }
         other => panic!("expected HeterogeneousList, got {other:?}"),
     }
     // Likewise the three array tags, which look alike but are not.
     let arrays = ValueList::try_from(vec![Value::IntArray(vec![1]), Value::LongArray(vec![1])]);
-    assert!(matches!(arrays, Err(nbtx::Error::HeterogeneousList { .. })));
+    assert!(matches!(arrays, Err(nbt::Error::HeterogeneousList { .. })));
 }
 
 /// A one-element list can never be heterogeneous, so every tag must be usable as
@@ -389,7 +389,7 @@ fn a_compound_with_a_thousand_keys_roundtrips() {
 /// that length.
 #[test]
 fn a_key_at_the_string_length_limit_roundtrips() {
-    let key = BString::from(vec![b'k'; nbtx::MAX_STRING_LEN]);
+    let key = BString::from(vec![b'k'; nbt::MAX_STRING_LEN]);
     let doc = Value::Compound(Compound::from([(key.clone(), Value::Byte(1))]));
     roundtrips("max-length key", &doc);
 
@@ -406,7 +406,7 @@ fn a_key_at_the_string_length_limit_roundtrips() {
 fn a_document_one_container_below_the_depth_limit_roundtrips() {
     // The root compound is container 1, so nest MAX_DEPTH - 2 lists inside it.
     let mut inner = Value::Byte(1);
-    for _ in 0..nbtx::MAX_DEPTH - 2 {
+    for _ in 0..nbt::MAX_DEPTH - 2 {
         inner = Value::List(ValueList::try_from(vec![inner]).expect("a singleton"));
     }
     let doc = comp(&[("deep", inner)]);

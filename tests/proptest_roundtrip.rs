@@ -1,4 +1,4 @@
-//! Property-based round-trip tests over generated [`nbtx::Value`] trees.
+//! Property-based round-trip tests over generated [`nbt::Value`] trees.
 //!
 //! The hand-written tests elsewhere pin *specific* documents; these generate
 //! hundreds of them per run, covering combinations nobody would think to write
@@ -13,7 +13,7 @@
 //! `-0.0 == 0.0` despite different bytes), so the binary properties compare with
 //! [`bit_eq`], which is exact.
 //!
-//! Lists are generated as typed [`nbtx::ValueList`]s, one element type at a
+//! Lists are generated as typed [`nbt::ValueList`]s, one element type at a
 //! time: the wire format has a single element-type byte per list, so a mixture
 //! has no encoding at all and cannot be built in the first place. The empty
 //! lists that come out of this carry a real element type, which is exactly the
@@ -22,7 +22,7 @@
 #![cfg(feature = "nbt")]
 
 use bstr::BString;
-use nbtx::{
+use nbt::{
     Compound, Value, ValueList, from_be_bytes, from_le_bytes, from_varint_bytes, to_be_bytes,
     to_le_bytes, to_varint_bytes,
 };
@@ -158,7 +158,7 @@ fn arb_list(utf8: bool, inner: BoxedStrategy<Value>) -> BoxedStrategy<ValueList>
 }
 
 /// Whole `Value` trees, at most five containers deep — well inside
-/// [`nbtx::MAX_DEPTH`], which has its own dedicated tests.
+/// [`nbt::MAX_DEPTH`], which has its own dedicated tests.
 fn arb_value(utf8: bool) -> BoxedStrategy<Value> {
     arb_leaf(utf8)
         .prop_recursive(4, 40, 4, move |inner| {
@@ -376,7 +376,7 @@ proptest! {
         bytes in proptest::collection::vec(any::<u8>(), 0..96)
     ) {
         #[derive(facet::Facet, Debug)]
-        #[facet(nbtx::allow_unknown_fields)]
+        #[facet(nbt::allow_unknown_fields)]
         struct S {
             a: i32,
             b: Option<String>,
@@ -475,8 +475,8 @@ proptest! {
     /// because SNBT is text and renders raw bytes lossily by design.
     #[test]
     fn any_utf8_value_roundtrips_through_snbt(v in arb_value(true)) {
-        let text = nbtx::to_string(&v).unwrap();
-        let back: Value = nbtx::from_string(&text)
+        let text = nbt::to_string(&v).unwrap();
+        let back: Value = nbt::from_string(&text)
             .unwrap_or_else(|e| panic!("failed to re-parse {text:?}: {e}"));
         prop_assert!(snbt_eq(&back, &v), "{:?} != {:?} (via {})", back, v, text);
     }
@@ -485,9 +485,9 @@ proptest! {
     /// textual counterpart of `encoding_is_a_byte_level_fixpoint`.
     #[test]
     fn snbt_rendering_is_a_text_level_fixpoint(v in arb_value(true)) {
-        let text = nbtx::to_string(&v).unwrap();
-        let back: Value = nbtx::from_string(&text).unwrap();
-        prop_assert_eq!(nbtx::to_string(&back).unwrap(), text);
+        let text = nbt::to_string(&v).unwrap();
+        let back: Value = nbt::from_string(&text).unwrap();
+        prop_assert_eq!(nbt::to_string(&back).unwrap(), text);
     }
 
     /// The two codecs must agree on the same document: going through SNBT and
@@ -496,13 +496,13 @@ proptest! {
     fn the_binary_and_textual_codecs_agree(v in arb_value(true)) {
         let via_binary: Value =
             from_be_bytes(&mut to_be_bytes(&v).unwrap().as_slice()).unwrap();
-        let via_snbt: Value = nbtx::from_string(nbtx::to_string(&v).unwrap()).unwrap();
+        let via_snbt: Value = nbt::from_string(nbt::to_string(&v).unwrap()).unwrap();
         prop_assert!(snbt_eq(&via_binary, &via_snbt));
     }
 
     /// Arbitrary text must never panic the recursive-descent parser.
     #[test]
     fn arbitrary_text_never_panics_the_snbt_parser(text in arb_utf8_string(40)) {
-        let _: Result<Value, _> = nbtx::from_string(&text);
+        let _: Result<Value, _> = nbt::from_string(&text);
     }
 }

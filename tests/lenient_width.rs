@@ -1,4 +1,4 @@
-//! `#[facet(nbtx::lenient_width(<types>))]`: reading a field that arrives in a
+//! `#[facet(nbt::lenient_width(<types>))]`: reading a field that arrives in a
 //! width other than its own.
 //!
 //! Real documents drift. The same key is a `Byte` in one version of a game and
@@ -26,7 +26,7 @@
 //! are gated on `nbt`/`snbt`.
 
 use facet::Facet;
-use nbtx::{Compound, Error, Value, ValueList, from_value, to_value};
+use nbt::{Compound, Error, Value, ValueList, from_value, to_value};
 
 // --- the types under test ---------------------------------------------------
 
@@ -34,14 +34,14 @@ use nbtx::{Compound, Error, Value, ValueList, from_value, to_value};
 /// writers emit as a `Byte`.
 #[derive(Facet, Debug, PartialEq)]
 struct ItemRotation {
-    #[facet(nbtx::lenient_width(i8))]
+    #[facet(nbt::lenient_width(i8))]
     rotation: f32,
 }
 
 /// A count modelled as an `i32` that older writers emit as a `Byte`.
 #[derive(Facet, Debug, PartialEq)]
 struct Count {
-    #[facet(nbtx::lenient_width(i8))]
+    #[facet(nbt::lenient_width(i8))]
     count: i32,
 }
 
@@ -49,39 +49,39 @@ struct Count {
 /// `Int`. Values outside `i8` must be refused, not truncated.
 #[derive(Facet, Debug, PartialEq)]
 struct Narrow {
-    #[facet(nbtx::lenient_width(i32))]
+    #[facet(nbt::lenient_width(i32))]
     level: i8,
 }
 
 /// Several accepted tags at once, and both float directions.
 #[derive(Facet, Debug, PartialEq)]
 struct Wide {
-    #[facet(nbtx::lenient_width(i8, i16, i64, f32, f64))]
+    #[facet(nbt::lenient_width(i8, i16, i64, f32, f64))]
     value: f32,
 }
 
 /// A float arriving where an integer is declared.
 #[derive(Facet, Debug, PartialEq)]
 struct FromFloat {
-    #[facet(nbtx::lenient_width(f32, f64))]
+    #[facet(nbt::lenient_width(f32, f64))]
     ticks: i32,
 }
 
 /// One declaration, applied to every element / to the inside of the `Option`.
 #[derive(Facet, Debug, PartialEq)]
 struct Seqs {
-    #[facet(nbtx::lenient_width(i8))]
+    #[facet(nbt::lenient_width(i8))]
     ids: Vec<i32>,
-    #[facet(nbtx::lenient_width(i8))]
+    #[facet(nbt::lenient_width(i8))]
     fixed: [i32; 2],
-    #[facet(nbtx::lenient_width(i8))]
+    #[facet(nbt::lenient_width(i8))]
     maybe: Option<i32>,
 }
 
 /// The narrowing direction, element-wise.
 #[derive(Facet, Debug, PartialEq)]
 struct Narrows {
-    #[facet(nbtx::lenient_width(i32))]
+    #[facet(nbt::lenient_width(i32))]
     levels: Vec<i8>,
 }
 
@@ -93,14 +93,14 @@ struct Inner {
 /// Illegal: there is no scalar here to widen.
 #[derive(Facet, Debug, PartialEq)]
 struct BadCompound {
-    #[facet(nbtx::lenient_width(i8))]
+    #[facet(nbt::lenient_width(i8))]
     inner: Inner,
 }
 
 /// Illegal: `Vec<Struct>` has no scalar leaf either.
 #[derive(Facet, Debug, PartialEq)]
 struct BadVecOfStruct {
-    #[facet(nbtx::lenient_width(i8))]
+    #[facet(nbt::lenient_width(i8))]
     inners: Vec<Inner>,
 }
 
@@ -108,20 +108,20 @@ struct BadVecOfStruct {
 /// truthiness rule is deliberately untouched by this attribute.
 #[derive(Facet, Debug, PartialEq)]
 struct BadBool {
-    #[facet(nbtx::lenient_width(i8))]
+    #[facet(nbt::lenient_width(i8))]
     flag: bool,
 }
 
 /// Illegal: a string is not a number.
 #[derive(Facet, Debug, PartialEq)]
 struct BadString {
-    #[facet(nbtx::lenient_width(i8))]
+    #[facet(nbt::lenient_width(i8))]
     name: String,
 }
 
 /// The discriminant is normally an `Int`; a `Byte` is accepted too.
 #[derive(Facet, Debug, PartialEq)]
-#[facet(nbtx::variant_as(i32), nbtx::lenient_width(i8))]
+#[facet(nbt::variant_as(i32), nbt::lenient_width(i8))]
 #[repr(u8)]
 enum Difficulty {
     Peaceful = 0,
@@ -131,7 +131,7 @@ enum Difficulty {
 /// The narrowing direction for a discriminant: declared as a `Byte`, tolerant
 /// of an `Int` that fits.
 #[derive(Facet, Debug, PartialEq)]
-#[facet(nbtx::variant_as(i8), nbtx::lenient_width(i32))]
+#[facet(nbt::variant_as(i8), nbt::lenient_width(i32))]
 #[repr(u8)]
 enum Slot {
     First = 1,
@@ -140,7 +140,7 @@ enum Slot {
 
 /// Illegal: a `str` mode carries variant *names*, which have no width.
 #[derive(Facet, Debug, PartialEq)]
-#[facet(nbtx::variant_as(str), nbtx::lenient_width(i8))]
+#[facet(nbt::variant_as(str), nbt::lenient_width(i8))]
 #[repr(u8)]
 enum BadStrEnum {
     Only,
@@ -155,7 +155,7 @@ struct Level {
 /// 2^24, because `f64` has a 53-bit significand.
 #[derive(Facet, Debug, PartialEq)]
 struct WideF64 {
-    #[facet(nbtx::lenient_width(i8, i16, i32, i64))]
+    #[facet(nbt::lenient_width(i8, i16, i32, i64))]
     value: f64,
 }
 
@@ -165,7 +165,7 @@ struct WideF64 {
 /// but not necessarily the same test coverage).
 #[derive(Facet, Debug, PartialEq)]
 struct FromI32 {
-    #[facet(nbtx::lenient_width(i32))]
+    #[facet(nbt::lenient_width(i32))]
     value: f32,
 }
 
@@ -173,14 +173,14 @@ struct FromI32 {
 /// nothing left for `lenient_width` to widen.
 #[derive(Facet, Debug, PartialEq)]
 struct BadValue {
-    #[facet(nbtx::lenient_width(i8))]
+    #[facet(nbt::lenient_width(i8))]
     v: Value,
 }
 
 /// Illegal: `Option<Struct>` has no scalar leaf either, same as `Vec<Struct>`.
 #[derive(Facet, Debug, PartialEq)]
 struct BadOptionStruct {
-    #[facet(nbtx::lenient_width(i8))]
+    #[facet(nbt::lenient_width(i8))]
     inner: Option<Inner>,
 }
 
@@ -188,7 +188,7 @@ struct BadOptionStruct {
 /// may name — `i8` already stands for the `Byte` tag both share.
 #[derive(Facet, Debug, PartialEq)]
 struct BadU8 {
-    #[facet(nbtx::lenient_width(i16))]
+    #[facet(nbt::lenient_width(i16))]
     v: u8,
 }
 
@@ -196,7 +196,7 @@ struct BadU8 {
 /// is `u8`, which is not one of the six widenable types either.
 #[derive(Facet, Debug, PartialEq)]
 struct BadByteArray {
-    #[facet(nbtx::lenient_width(i32))]
+    #[facet(nbt::lenient_width(i32))]
     data: Vec<u8>,
 }
 
@@ -204,9 +204,9 @@ struct BadByteArray {
 /// list leaks into the other's.
 #[derive(Facet, Debug, PartialEq)]
 struct MultiLenient {
-    #[facet(nbtx::lenient_width(i8))]
+    #[facet(nbt::lenient_width(i8))]
     a: i32,
-    #[facet(nbtx::lenient_width(f64))]
+    #[facet(nbt::lenient_width(f64))]
     b: f32,
 }
 
@@ -214,7 +214,7 @@ struct MultiLenient {
 /// once: the `Vec` and the `Option` inside it.
 #[derive(Facet, Debug, PartialEq)]
 struct NestedOpt {
-    #[facet(nbtx::lenient_width(i8))]
+    #[facet(nbt::lenient_width(i8))]
     values: Vec<Option<f32>>,
 }
 
@@ -222,7 +222,7 @@ struct NestedOpt {
 /// sign/bit-pattern rule a widened discriminant follows (see
 /// `VariantAs::narrow`/`widen` in `src/reflect.rs`).
 #[derive(Facet, Debug, PartialEq)]
-#[facet(nbtx::variant_as(u8), nbtx::lenient_width(i16, i32))]
+#[facet(nbt::variant_as(u8), nbt::lenient_width(i16, i32))]
 #[repr(u8)]
 enum U8Mode {
     Zero = 0,
@@ -234,7 +234,7 @@ enum U8Mode {
 /// (`3.0f`) reaches this field, never a bare `3.0`.
 #[derive(Facet, Debug, PartialEq)]
 struct SnbtOnlyF32 {
-    #[facet(nbtx::lenient_width(f32))]
+    #[facet(nbt::lenient_width(f32))]
     ticks: i32,
 }
 
@@ -242,7 +242,7 @@ struct SnbtOnlyF32 {
 /// an explicitly `f32`-suffixed `3.0f`.
 #[derive(Facet, Debug, PartialEq)]
 struct SnbtOnlyF64 {
-    #[facet(nbtx::lenient_width(f64))]
+    #[facet(nbt::lenient_width(f64))]
     ticks: i32,
 }
 
@@ -266,8 +266,8 @@ fn decode<'f, T: Facet<'f> + PartialEq + std::fmt::Debug>(doc: &Value) -> Result
 
     #[cfg(feature = "nbt")]
     {
-        let bytes = nbtx::to_be_bytes(doc).expect("the fixture itself must encode");
-        let from_bytes = nbtx::from_be_bytes::<T>(&mut bytes.as_slice());
+        let bytes = nbt::to_be_bytes(doc).expect("the fixture itself must encode");
+        let from_bytes = nbt::from_be_bytes::<T>(&mut bytes.as_slice());
         match (&from_tree, &from_bytes) {
             (Ok(a), Ok(b)) => assert_eq!(a, b, "from_value and from_be_bytes disagreed"),
             (Err(a), Err(b)) => assert_eq!(
@@ -300,7 +300,7 @@ fn variant_of(err: &Error) -> &'static str {
 /// cannot be named from outside the crate — only reached through the `Error`
 /// variant, which is exactly how a user would read them.
 #[track_caller]
-fn out_of_range(err: &Error) -> (String, nbtx::FieldType, &'static str) {
+fn out_of_range(err: &Error) -> (String, nbt::FieldType, &'static str) {
     match err {
         Error::LenientWidthOutOfRange(e) => (e.value().to_owned(), e.from(), e.target()),
         other => panic!("expected Error::LenientWidthOutOfRange, got {other:?}"),
@@ -346,8 +346,8 @@ fn an_unlisted_tag_is_still_an_unexpected_type() {
     let Error::UnexpectedType(e) = &err else {
         panic!("expected Error::UnexpectedType, got {err:?}");
     };
-    assert_eq!(e.expected(), nbtx::FieldType::Int);
-    assert_eq!(e.found(), nbtx::FieldType::Short);
+    assert_eq!(e.expected(), nbt::FieldType::Int);
+    assert_eq!(e.found(), nbt::FieldType::Short);
 }
 
 // --- what may and may not be converted --------------------------------------
@@ -376,7 +376,7 @@ fn narrowing_an_integer_is_range_checked() {
     let err = decode::<Narrow>(&doc).unwrap_err();
     assert_eq!(
         out_of_range(&err),
-        ("300".to_owned(), nbtx::FieldType::Int, "i8")
+        ("300".to_owned(), nbt::FieldType::Int, "i8")
     );
 }
 
@@ -612,13 +612,13 @@ fn re_encoding_writes_the_fields_own_tag() {
 #[test]
 fn re_encoded_bytes_match_the_natural_encoding() {
     let lenient = comp(&[("rotation", Value::Byte(2))]);
-    let bytes = nbtx::to_be_bytes(&lenient).unwrap();
-    let decoded: ItemRotation = nbtx::from_be_bytes(&mut bytes.as_slice()).unwrap();
+    let bytes = nbt::to_be_bytes(&lenient).unwrap();
+    let decoded: ItemRotation = nbt::from_be_bytes(&mut bytes.as_slice()).unwrap();
 
     let natural = comp(&[("rotation", Value::Float(2.0))]);
     assert_eq!(
-        nbtx::to_be_bytes(&decoded).unwrap(),
-        nbtx::to_be_bytes(&natural).unwrap()
+        nbt::to_be_bytes(&decoded).unwrap(),
+        nbt::to_be_bytes(&natural).unwrap()
     );
 }
 
@@ -632,7 +632,7 @@ fn re_encoded_bytes_match_the_natural_encoding() {
 #[cfg(feature = "snbt")]
 #[test]
 fn snbt_reports_an_out_of_range_literal_as_a_widening_failure() {
-    let err = nbtx::from_string::<Narrow>("{level: 300}").unwrap_err();
+    let err = nbt::from_string::<Narrow>("{level: 300}").unwrap_err();
     assert_eq!(out_of_range(&err).2, "i8");
 
     // Without a declaration the old parse error stands, unchanged.
@@ -640,7 +640,7 @@ fn snbt_reports_an_out_of_range_literal_as_a_widening_failure() {
     struct Strict {
         level: i8,
     }
-    let err = nbtx::from_string::<Strict>("{level: 300}").unwrap_err();
+    let err = nbt::from_string::<Strict>("{level: 300}").unwrap_err();
     assert!(matches!(err, Error::ParseIntError(_)), "got {err:?}");
 }
 
@@ -651,15 +651,15 @@ fn snbt_reports_an_out_of_range_literal_as_a_widening_failure() {
 #[test]
 fn snbt_widens_a_float_literal_into_an_integer_field() {
     assert_eq!(
-        nbtx::from_string::<FromFloat>("{ticks: 3.0}").unwrap(),
+        nbt::from_string::<FromFloat>("{ticks: 3.0}").unwrap(),
         FromFloat { ticks: 3 }
     );
     assert_eq!(
-        nbtx::from_string::<FromFloat>("{ticks: 3.0f}").unwrap(),
+        nbt::from_string::<FromFloat>("{ticks: 3.0f}").unwrap(),
         FromFloat { ticks: 3 }
     );
 
-    let err = nbtx::from_string::<FromFloat>("{ticks: 3.5}").unwrap_err();
+    let err = nbt::from_string::<FromFloat>("{ticks: 3.5}").unwrap_err();
     assert_eq!(out_of_range(&err).2, "i32");
 }
 
@@ -667,7 +667,7 @@ fn snbt_widens_a_float_literal_into_an_integer_field() {
 #[cfg(feature = "snbt")]
 #[test]
 fn snbt_refuses_a_misplaced_declaration() {
-    let err = nbtx::from_string::<BadCompound>("{inner: {a: 1}}").unwrap_err();
+    let err = nbt::from_string::<BadCompound>("{inner: {a: 1}}").unwrap_err();
     assert!(matches!(err, Error::InvalidLenientWidth(_)), "got {err:?}");
 }
 
@@ -677,9 +677,9 @@ fn snbt_refuses_a_misplaced_declaration() {
 #[cfg(feature = "snbt")]
 #[test]
 fn snbt_range_checks_a_widened_enum_discriminant() {
-    assert_eq!(nbtx::from_string::<Slot>("2").unwrap(), Slot::Second);
+    assert_eq!(nbt::from_string::<Slot>("2").unwrap(), Slot::Second);
 
-    let err = nbtx::from_string::<Slot>("300").unwrap_err();
+    let err = nbt::from_string::<Slot>("300").unwrap_err();
     assert_eq!(out_of_range(&err).2, "i8");
 }
 
@@ -813,8 +813,8 @@ fn f64_nan_survives_narrowing_to_f32() {
 
     #[cfg(feature = "nbt")]
     {
-        let bytes = nbtx::to_be_bytes(&doc).unwrap();
-        let out: Wide = nbtx::from_be_bytes(&mut bytes.as_slice()).unwrap();
+        let bytes = nbt::to_be_bytes(&doc).unwrap();
+        let out: Wide = nbt::from_be_bytes(&mut bytes.as_slice()).unwrap();
         assert!(out.value.is_nan());
     }
 }
@@ -923,7 +923,7 @@ fn one_declaration_widens_through_a_vec_of_options() {
 fn listing_the_fields_own_type_is_harmless() {
     #[derive(Facet, Debug, PartialEq)]
     struct Redundant {
-        #[facet(nbtx::lenient_width(f32, i8))]
+        #[facet(nbt::lenient_width(f32, i8))]
         value: f32,
     }
     let doc = comp(&[("value", Value::Float(1.5))]);
@@ -939,13 +939,13 @@ fn listing_the_fields_own_type_is_harmless() {
 #[test]
 fn re_encoded_enum_discriminant_uses_its_declared_mode() {
     let lenient = comp(&[("difficulty", Value::Byte(3))]);
-    let bytes = nbtx::to_be_bytes(&lenient).unwrap();
-    let decoded: Level = nbtx::from_be_bytes(&mut bytes.as_slice()).unwrap();
+    let bytes = nbt::to_be_bytes(&lenient).unwrap();
+    let decoded: Level = nbt::from_be_bytes(&mut bytes.as_slice()).unwrap();
 
     let natural = comp(&[("difficulty", Value::Int(3))]);
     assert_eq!(
-        nbtx::to_be_bytes(&decoded).unwrap(),
-        nbtx::to_be_bytes(&natural).unwrap()
+        nbt::to_be_bytes(&decoded).unwrap(),
+        nbt::to_be_bytes(&natural).unwrap()
     );
 }
 
@@ -958,11 +958,11 @@ fn re_encoded_enum_discriminant_uses_its_declared_mode() {
 #[cfg(feature = "snbt")]
 #[test]
 fn snbt_lenient_width_f32_alone_does_not_accept_a_bare_decimal_literal() {
-    let err = nbtx::from_string::<SnbtOnlyF32>("{ticks: 3.0}").unwrap_err();
+    let err = nbt::from_string::<SnbtOnlyF32>("{ticks: 3.0}").unwrap_err();
     assert!(matches!(err, Error::ParseIntError(_)), "got {err:?}");
 
     assert_eq!(
-        nbtx::from_string::<SnbtOnlyF32>("{ticks: 3.0f}").unwrap(),
+        nbt::from_string::<SnbtOnlyF32>("{ticks: 3.0f}").unwrap(),
         SnbtOnlyF32 { ticks: 3 }
     );
 }
@@ -974,10 +974,10 @@ fn snbt_lenient_width_f32_alone_does_not_accept_a_bare_decimal_literal() {
 #[test]
 fn snbt_lenient_width_f64_alone_does_not_accept_an_f32_suffixed_literal() {
     assert_eq!(
-        nbtx::from_string::<SnbtOnlyF64>("{ticks: 3.0}").unwrap(),
+        nbt::from_string::<SnbtOnlyF64>("{ticks: 3.0}").unwrap(),
         SnbtOnlyF64 { ticks: 3 }
     );
 
-    let err = nbtx::from_string::<SnbtOnlyF64>("{ticks: 3.0f}").unwrap_err();
+    let err = nbt::from_string::<SnbtOnlyF64>("{ticks: 3.0f}").unwrap_err();
     assert!(matches!(err, Error::ParseIntError(_)), "got {err:?}");
 }

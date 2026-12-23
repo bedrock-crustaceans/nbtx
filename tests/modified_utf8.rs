@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use nbtx::{Value, from_be_bytes, from_le_bytes, to_be_bytes, to_le_bytes};
+use nbt::{Value, from_be_bytes, from_le_bytes, to_be_bytes, to_le_bytes};
 
 const TEXT: &str = "\0\u{1F600}";
 const JAVA_WRITE_UTF: [u8; 10] = [0x00, 0x08, 0xC0, 0x80, 0xED, 0xA0, 0xBD, 0xED, 0xB8, 0x80];

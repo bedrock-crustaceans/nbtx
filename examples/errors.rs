@@ -1,22 +1,22 @@
-//! What nbtx does with hostile, truncated and merely wrong input.
+//! What nbt does with hostile, truncated and merely wrong input.
 //!
 //! `cargo run --example errors`
 //!
-//! Every entry point returns `Result<_, nbtx::Error>`; none of them panic, and
+//! Every entry point returns `Result<_, nbt::Error>`; none of them panic, and
 //! none of them abort. That is a deliberate property rather than an accident:
 //! NBT arrives from network packets and from world files an attacker may
 //! control, so a length prefix claiming four gigabytes, a list nested ten
 //! thousand deep, or a varint that never terminates all have to come back as
 //! ordinary errors. This example triggers each one on purpose.
 //!
-//! `nbtx::Error` is a plain enum, so you can match on the variant and read
+//! `nbt::Error` is a plain enum, so you can match on the variant and read
 //! typed detail off it — the messages below are all built from accessors, not
 //! from string parsing.
 
 use bstr::BString;
 use byteorder::BigEndian;
 use facet::Facet;
-use nbtx::{Error, Value, VarintEndian};
+use nbt::{Error, Value, VarintEndian};
 
 #[derive(Facet, Debug)]
 struct Message {
@@ -29,7 +29,7 @@ struct Count {
 }
 
 fn main() {
-    let good = nbtx::to_be_bytes(&Message {
+    let good = nbt::to_be_bytes(&Message {
         text: "hello".to_owned(),
     })
     .expect("a valid document");
@@ -37,7 +37,7 @@ fn main() {
     report("a tag byte outside the valid range 0-12", || {
         // 0x63 is not a tag. The first byte of any document is its root tag, so
         // this is the cheapest possible garbage input.
-        nbtx::from_be_bytes::<Value>(&mut [0x63, 0x00, 0x00].as_slice()).map(drop)
+        nbt::from_be_bytes::<Value>(&mut [0x63, 0x00, 0x00].as_slice()).map(drop)
     });
 
     report("the stream ends mid-value", || {
@@ -45,7 +45,7 @@ fn main() {
         // like. Note that the *declared* length is never trusted to size an
         // allocation, so a bogus multi-gigabyte length cannot exhaust memory
         // before the read fails.
-        nbtx::from_be_bytes::<Value>(&mut &good[..good.len() / 2]).map(drop)
+        nbt::from_be_bytes::<Value>(&mut &good[..good.len() / 2]).map(drop)
     });
 
     report(
@@ -53,7 +53,7 @@ fn main() {
         || {
             // `Message::text` was written as a String tag; `Count::text` wants an
             // Int, so the error carries both tags (see `detail` below).
-            nbtx::from_be_bytes::<Count>(&mut good.as_slice()).map(drop)
+            nbt::from_be_bytes::<Count>(&mut good.as_slice()).map(drop)
         },
     );
 
@@ -62,7 +62,7 @@ fn main() {
         || {
             #[derive(Facet, Debug)]
             struct Empty {}
-            nbtx::from_be_bytes::<Empty>(&mut good.as_slice()).map(drop)
+            nbt::from_be_bytes::<Empty>(&mut good.as_slice()).map(drop)
         },
     );
 
@@ -70,8 +70,8 @@ fn main() {
         // Recursive descent plus unbounded nesting is a stack overflow, and a
         // stack overflow in Rust aborts the process — not something a decoder
         // of untrusted input may do. Both codecs count their depth instead and
-        // stop at `nbtx::MAX_DEPTH`, on read *and* on write.
-        nbtx::from_bytes::<BigEndian, Value>(&mut nested_lists(nbtx::MAX_DEPTH + 8).as_slice())
+        // stop at `nbt::MAX_DEPTH`, on read *and* on write.
+        nbt::from_bytes::<BigEndian, Value>(&mut nested_lists(nbt::MAX_DEPTH + 8).as_slice())
             .map(drop)
     });
 
@@ -80,17 +80,17 @@ fn main() {
         // longer string cannot be represented. Truncating the length silently
         // (the old behaviour) produced a stream nothing could decode; rejecting
         // it turns silent corruption into an error at the point of the mistake.
-        let oversized = Value::String(BString::from(vec![b'a'; nbtx::MAX_STRING_LEN + 1]));
-        nbtx::to_be_bytes(&oversized).map(drop)
+        let oversized = Value::String(BString::from(vec![b'a'; nbt::MAX_STRING_LEN + 1]));
+        nbt::to_be_bytes(&oversized).map(drop)
     });
 
     report("a varint that never terminates", || {
         // Only the varint variant is exposed to this: every byte with the high
         // bit set continues the number, so an unbounded reader would shift past
-        // the width of its target type. nbtx caps each varint at its type's
+        // the width of its target type. nbt caps each varint at its type's
         // maximum width (5 bytes for 32-bit, 10 for 64-bit).
         let overlong = [0x03, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff];
-        nbtx::from_bytes::<VarintEndian, Value>(&mut overlong.as_slice()).map(drop)
+        nbt::from_bytes::<VarintEndian, Value>(&mut overlong.as_slice()).map(drop)
     });
 
     report("a list whose elements do not share one tag", || {
@@ -99,18 +99,18 @@ fn main() {
         // stream and make later keys vanish on the next read.
         // `Value::List` holds a `ValueList`, so the mixture is caught where the
         // list is built rather than on the way out.
-        nbtx::ValueList::try_from(vec![Value::Int(1), Value::String("two".into())]).map(drop)
+        nbt::ValueList::try_from(vec![Value::Int(1), Value::String("two".into())]).map(drop)
     });
 
     report("a type the codec has no NBT representation for", || {
         // A *unit* enum variant round-trips fine: it is written in whichever
-        // form `#[facet(nbtx::variant_as(...))]` declares, and read back by
+        // form `#[facet(nbt::variant_as(...))]` declares, and read back by
         // matching that name or discriminant. A variant carrying data has no
         // such encoding — NBT has no tagged union — so it is refused rather than
         // flattened into something lossy. `Value` is the one exception: it is an
         // enum, but the codecs special-case it.
         #[derive(Facet, Debug)]
-        #[facet(nbtx::variant_as(str))]
+        #[facet(nbt::variant_as(str))]
         #[repr(u8)]
         enum Mode {
             Custom(#[allow(dead_code)] i32),
@@ -119,22 +119,22 @@ fn main() {
         struct WithEnum {
             mode: Mode,
         }
-        nbtx::to_be_bytes(&WithEnum {
+        nbt::to_be_bytes(&WithEnum {
             mode: Mode::Custom(7),
         })
         .map(drop)
     });
 
     report("an enum that never declared its wire form", || {
-        // `#[facet(nbtx::variant_as(...))]` is mandatory: the shape of an enum
-        // on the wire is part of a document's schema, so nbtx refuses to guess
+        // `#[facet(nbt::variant_as(...))]` is mandatory: the shape of an enum
+        // on the wire is part of a document's schema, so nbt refuses to guess
         // one rather than let it change under a Rust-side edit.
         #[derive(Facet, Debug)]
         #[repr(u8)]
         enum Undeclared {
             Survival,
         }
-        nbtx::to_be_bytes(&Undeclared::Survival).map(drop)
+        nbt::to_be_bytes(&Undeclared::Survival).map(drop)
     });
 
     report("a discriminant too large for the declared width", || {
@@ -142,19 +142,19 @@ fn main() {
         // it would write a number that decodes as a *different* variant, so the
         // value is refused instead.
         #[derive(Facet, Debug)]
-        #[facet(nbtx::variant_as(u8))]
+        #[facet(nbt::variant_as(u8))]
         #[repr(u16)]
         enum Wide {
             Big = 300,
         }
-        nbtx::to_be_bytes(&Wide::Big).map(drop)
+        nbt::to_be_bytes(&Wide::Big).map(drop)
     });
 
     println!("\nall of the above returned an error; none panicked or aborted.");
     println!(
         "limits in force: MAX_DEPTH = {}, MAX_STRING_LEN = {}",
-        nbtx::MAX_DEPTH,
-        nbtx::MAX_STRING_LEN
+        nbt::MAX_DEPTH,
+        nbt::MAX_STRING_LEN
     );
 }
 

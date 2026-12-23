@@ -1,4 +1,4 @@
-//! The single definition of nbtx's Rust-type → NBT-tag convention, plus the
+//! The single definition of nbt's Rust-type → NBT-tag convention, plus the
 //! error constructors every codec shares.
 //!
 //! Three codecs walk the same `facet` shapes and must agree on every answer:
@@ -7,7 +7,7 @@
 //! ([`convert`](crate::convert)). Keeping the rules in one place is what stops
 //! them from drifting apart — a `Vec<u8>` has to be a `ByteArray` in all three,
 //! a `bstr::BString` has to be a `String` in all three, an enum has to obey the
-//! same `#[facet(nbtx::variant_as(...))]` in all three, and so on.
+//! same `#[facet(nbt::variant_as(...))]` in all three, and so on.
 //!
 //! This module is deliberately **not** feature-gated: the `Value` conversion is
 //! available with no features at all, and it needs the same rules.
@@ -184,11 +184,11 @@ pub(crate) fn list_tag(elem: &Shape) -> FieldType {
 
 // --- enums ------------------------------------------------------------------
 
-/// What `#[facet(nbtx::variant_as(...))]` must name, for error messages.
-const VARIANT_AS_MODES: &str = "`#[facet(nbtx::variant_as(...))]` must name one of `u8`, `i8`, `u16`, `i16`, `u32`, `i32`, `u64`, `i64` or `str`";
+/// What `#[facet(nbt::variant_as(...))]` must name, for error messages.
+const VARIANT_AS_MODES: &str = "`#[facet(nbt::variant_as(...))]` must name one of `u8`, `i8`, `u16`, `i16`, `u32`, `i32`, `u64`, `i64` or `str`";
 
 /// The wire form of an enum, declared by the mandatory container attribute
-/// `#[facet(nbtx::variant_as(<mode>))]`.
+/// `#[facet(nbt::variant_as(<mode>))]`.
 ///
 /// `Str` writes the variant's name as a `String` tag; the eight integer modes
 /// write the *active variant's discriminant* as a fixed-width NBT scalar. The
@@ -223,7 +223,7 @@ impl VariantAs {
         let attr = shape
             .attributes
             .iter()
-            .find(|a| a.ns() == Some("nbtx") && a.key() == "variant_as")
+            .find(|a| a.ns() == Some("nbt") && a.key() == "variant_as")
             .ok_or(Error::MissingVariantAs(MissingVariantAs {
                 container: shape.type_identifier,
             }))?;
@@ -378,7 +378,7 @@ pub(crate) fn enum_wire(peek: Peek) -> Result<EnumWire, Error> {
 /// against when reading it back (and so that an enum whose layout does not carry
 /// a readable discriminant errors instead of panicking). Both report the custom
 /// numbering of `enum Foo { A = 5 }`, which is how a per-variant override is
-/// spelled: nbtx has no attribute of its own for it.
+/// spelled: nbt has no attribute of its own for it.
 fn discriminant(shape: &Shape, mode: VariantAs, variant: &Variant) -> Result<i64, Error> {
     let out_of_range = |disc| {
         Error::DiscriminantOutOfRange(DiscriminantOutOfRange {
@@ -396,13 +396,13 @@ fn discriminant(shape: &Shape, mode: VariantAs, variant: &Variant) -> Result<i64
 
 // --- lenient width ----------------------------------------------------------
 
-/// What `#[facet(nbtx::lenient_width(...))]` may name, for error messages.
-const LENIENT_WIDTH_TYPES: &str = "`#[facet(nbtx::lenient_width(...))]` must name one or more of `i8`, `i16`, `i32`, `i64`, `f32` or `f64`";
+/// What `#[facet(nbt::lenient_width(...))]` may name, for error messages.
+const LENIENT_WIDTH_TYPES: &str = "`#[facet(nbt::lenient_width(...))]` must name one or more of `i8`, `i16`, `i32`, `i64`, `f32` or `f64`";
 
 /// One NBT scalar exactly as it arrived, before any widening.
 ///
 /// The six variants are the six native NBT scalar tags, and they are also
-/// exactly the six types `#[facet(nbtx::lenient_width(...))]` may name — the
+/// exactly the six types `#[facet(nbt::lenient_width(...))]` may name — the
 /// attribute names *wire* types, so the two lists cannot drift apart.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum WireScalar {
@@ -636,7 +636,7 @@ pub(crate) fn lenient_discriminant(wire: WireScalar, mode: VariantAs) -> Result<
 }
 
 /// The set of *extra* NBT scalar tags a field (or an enum's discriminant) will
-/// accept on decode, from `#[facet(nbtx::lenient_width(...))]`.
+/// accept on decode, from `#[facet(nbt::lenient_width(...))]`.
 ///
 /// A bit set rather than the attribute's `&[&Shape]` so that it is one `Copy`
 /// byte: the binary deserializer threads it down through every element of a
@@ -722,7 +722,7 @@ impl Lenient {
     /// nested compound cannot be caught at derive time. Every decoder calls this
     /// as it enters a field, so the error surfaces on first decode.
     pub(crate) fn of_field(container: &Shape, field: &Field) -> Result<Lenient, Error> {
-        let Some(attr) = field.get_attr(Some("nbtx"), "lenient_width") else {
+        let Some(attr) = field.get_attr(Some("nbt"), "lenient_width") else {
             return Ok(Lenient::NONE);
         };
         let lenient = Lenient::parse(attr)?;
@@ -745,7 +745,7 @@ impl Lenient {
         let Some(attr) = shape
             .attributes
             .iter()
-            .find(|a| a.ns() == Some("nbtx") && a.key() == "lenient_width")
+            .find(|a| a.ns() == Some("nbt") && a.key() == "lenient_width")
         else {
             return Ok(Lenient::NONE);
         };

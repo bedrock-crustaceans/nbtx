@@ -10,7 +10,7 @@ use facet_core::{Shape, Type, UserType};
 ///
 /// # Why this exists
 ///
-/// Every NBT document begins with `<tag byte><root name><payload>`. nbtx's
+/// Every NBT document begins with `<tag byte><root name><payload>`. nbt's
 /// plain entry points (`to_be_bytes`, `from_be_bytes`, …) always write an
 /// **empty** root name and discard the one they read. That is the right default
 /// for Bedrock: essentially every Bedrock document (network packets,
@@ -23,14 +23,14 @@ use facet_core::{Shape, Type, UserType};
 ///
 /// ```
 /// # #[cfg(feature = "nbt")] {
-/// use nbtx::{Named, Value};
+/// use nbt::{Named, Value};
 ///
 /// let doc = Named {
 ///     name: "hello world".into(),
 ///     value: Value::Int(1),
 /// };
-/// let bytes = nbtx::to_be_bytes(&doc).unwrap();
-/// let back: Named<Value> = nbtx::from_be_bytes(&mut bytes.as_slice()).unwrap();
+/// let bytes = nbt::to_be_bytes(&doc).unwrap();
+/// let back: Named<Value> = nbt::from_be_bytes(&mut bytes.as_slice()).unwrap();
 /// assert_eq!(back.name, doc.name);
 /// assert_eq!(back.value, doc.value);
 /// # }
@@ -50,9 +50,9 @@ use facet_core::{Shape, Type, UserType};
 ///
 /// `Shape::id` cannot be used the way it is for [`Value`](crate::Value), because
 /// `Named<T>` is generic and monomorphisation gives it a distinct `id` per `T`.
-/// A namespaced `#[facet(nbtx::…)]` marker cannot be used either: Rust forbids
+/// A namespaced `#[facet(nbt::…)]` marker cannot be used either: Rust forbids
 /// referring to a `macro_export`ed macro of the *current* crate by absolute
-/// path, and facet's derive expands `nbtx::foo` to exactly such a path.
+/// path, and facet's derive expands `nbt::foo` to exactly such a path.
 #[derive(Debug, Clone, PartialEq, Eq, Facet)]
 pub struct Named<T> {
     /// The document's root name. Raw bytes, like any other NBT string.

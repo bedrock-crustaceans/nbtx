@@ -1,4 +1,4 @@
-//! `#[derive(Facet)]` attributes and field shapes, as nbtx interprets them.
+//! `#[derive(Facet)]` attributes and field shapes, as nbt interprets them.
 //!
 //! `struct_roundtrip.rs` establishes that the derive path works; this file is
 //! about the *mapping* it chooses — which wire key a field gets, which tag a
@@ -14,7 +14,7 @@
 
 use bstr::BString;
 use facet::Facet;
-use nbtx::{
+use nbt::{
     Compound, Value, ValueList, from_be_bytes, from_le_bytes, from_varint_bytes, to_be_bytes,
     to_le_bytes, to_varint_bytes,
 };
@@ -52,7 +52,7 @@ fn get<'a>(v: &'a Value, key: &str) -> &'a Value {
 
 // --- naming ---------------------------------------------------------------
 
-/// Every `rename_all` style nbtx is expected to support, asserted by the wire
+/// Every `rename_all` style nbt is expected to support, asserted by the wire
 /// key it produces. Only `camelCase` and `PascalCase` appear elsewhere in the
 /// suite, and neither is checked against the actual key.
 #[test]
@@ -133,8 +133,8 @@ fn renames_apply_to_the_textual_codec_too() {
         some_field: 1,
         other_field: 2,
     };
-    assert_eq!(nbtx::to_string(&s).unwrap(), "{someField:1,x:2b}");
-    let back: S = nbtx::from_string("{someField:1,x:2b}").unwrap();
+    assert_eq!(nbt::to_string(&s).unwrap(), "{someField:1,x:2b}");
+    let back: S = nbt::from_string("{someField:1,x:2b}").unwrap();
     assert_eq!(back, s);
 }
 
@@ -592,13 +592,13 @@ fn a_bstring_keyed_map_is_a_compound_like_any_other() {
     for_each_endian!(check);
 
     assert_eq!(
-        nbtx::to_value(&m).unwrap(),
-        nbtx::to_value(&reference).unwrap()
+        nbt::to_value(&m).unwrap(),
+        nbt::to_value(&reference).unwrap()
     );
     #[cfg(feature = "snbt")]
     assert_eq!(
-        nbtx::to_string(&m).unwrap(),
-        nbtx::to_string(&reference).unwrap()
+        nbt::to_string(&m).unwrap(),
+        nbt::to_string(&reference).unwrap()
     );
 
     // And the alias itself, which is what a caller reaches for when hashing or
@@ -663,7 +663,7 @@ fn allow_unknown_fields_is_not_inherited_by_a_nested_struct() {
         n: i32,
     }
     #[derive(Facet, Debug)]
-    #[facet(nbtx::allow_unknown_fields)]
+    #[facet(nbt::allow_unknown_fields)]
     struct LenientOuter {
         inner: StrictInner,
     }
@@ -695,14 +695,14 @@ fn allow_unknown_fields_is_not_inherited_by_a_nested_struct() {
     )]));
     let bytes = to_be_bytes(&bad).unwrap();
     match from_be_bytes::<LenientOuter>(&mut bytes.as_slice()) {
-        Err(nbtx::Error::UnknownField(e)) => assert_eq!(e.container(), "StrictInner"),
+        Err(nbt::Error::UnknownField(e)) => assert_eq!(e.container(), "StrictInner"),
         other => panic!("expected UnknownField from the inner struct, got {other:?}"),
     }
 }
 
 /// The SNBT deserializer denies unknown keys by default, exactly as the binary
 /// one does: `src/snbt/de.rs::parse_struct_into` reads the same
-/// `has_nbtx_attr(shape, "allow_unknown_fields")` marker. The two codecs must
+/// `has_nbt_attr(shape, "allow_unknown_fields")` marker. The two codecs must
 /// agree about the same schema, or a document rejected on the wire would be
 /// accepted as text (and quietly lose the extra key).
 #[cfg(feature = "snbt")]
@@ -712,8 +712,8 @@ fn snbt_denies_unknown_struct_keys_like_the_binary_codec() {
     struct Strict {
         a: i32,
     }
-    match nbtx::from_string::<Strict>("{a:1,b:2}") {
-        Err(nbtx::Error::UnknownField(e)) => {
+    match nbt::from_string::<Strict>("{a:1,b:2}") {
+        Err(nbt::Error::UnknownField(e)) => {
             assert_eq!(e.field(), "b");
             assert_eq!(e.container(), "Strict");
         }
@@ -728,7 +728,7 @@ fn snbt_denies_unknown_struct_keys_like_the_binary_codec() {
     let bytes = to_be_bytes(&doc).unwrap();
     assert!(matches!(
         from_be_bytes::<Strict>(&mut bytes.as_slice()),
-        Err(nbtx::Error::UnknownField(_))
+        Err(nbt::Error::UnknownField(_))
     ));
 }
 
@@ -744,20 +744,20 @@ fn snbt_allow_unknown_fields_opts_back_into_skipping() {
         n: i32,
     }
     #[derive(Facet, Debug)]
-    #[facet(nbtx::allow_unknown_fields)]
+    #[facet(nbt::allow_unknown_fields)]
     struct Lenient {
         a: i32,
         inner: StrictInner,
     }
 
     let v: Lenient =
-        nbtx::from_string("{a:1,extra:{deep:[1,2,3]},inner:{n:2},trailing:\"x\"}").unwrap();
+        nbt::from_string("{a:1,extra:{deep:[1,2,3]},inner:{n:2},trailing:\"x\"}").unwrap();
     assert_eq!(v.a, 1);
     assert_eq!(v.inner.n, 2);
 
     // The nested struct did not inherit the opt-out.
-    match nbtx::from_string::<Lenient>("{a:1,inner:{n:2,nope:3}}") {
-        Err(nbtx::Error::UnknownField(e)) => assert_eq!(e.container(), "StrictInner"),
+    match nbt::from_string::<Lenient>("{a:1,inner:{n:2,nope:3}}") {
+        Err(nbt::Error::UnknownField(e)) => assert_eq!(e.container(), "StrictInner"),
         other => panic!("expected UnknownField from the inner struct, got {other:?}"),
     }
 }
@@ -767,7 +767,7 @@ fn snbt_allow_unknown_fields_opts_back_into_skipping() {
 #[cfg(feature = "snbt")]
 #[test]
 fn snbt_unknown_key_denial_does_not_apply_to_maps() {
-    let m: BTreeMap<String, i32> = nbtx::from_string("{a:1,b:2}").unwrap();
+    let m: BTreeMap<String, i32> = nbt::from_string("{a:1,b:2}").unwrap();
     assert_eq!(m, [("a".to_owned(), 1), ("b".to_owned(), 2)].into());
 }
 
@@ -778,14 +778,14 @@ fn snbt_unknown_key_denial_does_not_apply_to_maps() {
 #[test]
 fn unit_enum_variants_are_matched_by_name_not_by_position() {
     #[derive(Facet, Debug, PartialEq)]
-    #[facet(nbtx::variant_as(str))]
+    #[facet(nbt::variant_as(str))]
     #[repr(u8)]
     enum First {
         Survival,
         Creative,
     }
     #[derive(Facet, Debug, PartialEq)]
-    #[facet(nbtx::variant_as(str))]
+    #[facet(nbt::variant_as(str))]
     #[repr(u8)]
     enum Reordered {
         Creative,
@@ -817,7 +817,7 @@ fn unit_enum_variants_are_matched_by_name_not_by_position() {
 #[test]
 fn an_unknown_enum_variant_name_is_rejected() {
     #[derive(Facet, Debug, PartialEq)]
-    #[facet(nbtx::variant_as(str))]
+    #[facet(nbt::variant_as(str))]
     #[repr(u8)]
     enum Mode {
         Survival,
@@ -839,7 +839,7 @@ fn an_unknown_enum_variant_name_is_rejected() {
 #[test]
 fn an_enum_field_requires_a_string_tag() {
     #[derive(Facet, Debug, PartialEq)]
-    #[facet(nbtx::variant_as(str))]
+    #[facet(nbt::variant_as(str))]
     #[repr(u8)]
     enum Mode {
         Survival,
@@ -851,9 +851,9 @@ fn an_enum_field_requires_a_string_tag() {
     let doc = Value::Compound(Compound::from([(BString::from("mode"), Value::Int(0))]));
     let bytes = to_be_bytes(&doc).unwrap();
     match from_be_bytes::<S>(&mut bytes.as_slice()) {
-        Err(nbtx::Error::UnexpectedType(e)) => {
-            assert_eq!(e.expected(), nbtx::FieldType::String);
-            assert_eq!(e.found(), nbtx::FieldType::Int);
+        Err(nbt::Error::UnexpectedType(e)) => {
+            assert_eq!(e.expected(), nbt::FieldType::String);
+            assert_eq!(e.found(), nbt::FieldType::Int);
         }
         other => panic!("expected UnexpectedType, got {other:?}"),
     }
@@ -877,7 +877,7 @@ fn a_tuple_struct_uses_positional_keys() {
 }
 
 /// A unit struct carries no data, so it is an empty compound — the smallest
-/// legal document nbtx can produce for a derived type.
+/// legal document nbt can produce for a derived type.
 #[test]
 fn a_unit_struct_encodes_an_empty_compound() {
     #[derive(Facet, Debug, PartialEq)]
@@ -943,15 +943,15 @@ fn a_bstring_field_is_a_quoted_string_in_snbt_too() {
     let s = S {
         text: BString::from("hi"),
     };
-    assert_eq!(nbtx::to_string(&s).unwrap(), r#"{text:"hi"}"#);
-    let back: S = nbtx::from_string(r#"{text:"hi"}"#).unwrap();
+    assert_eq!(nbt::to_string(&s).unwrap(), r#"{text:"hi"}"#);
+    let back: S = nbt::from_string(r#"{text:"hi"}"#).unwrap();
     assert_eq!(back, s);
 
     // The dynamic rendering of the same struct (binary → Value → SNBT) is now
     // the *same text*, and parses back into the struct.
-    let via_value = nbtx::to_string(&as_value(&s)).unwrap();
+    let via_value = nbt::to_string(&as_value(&s)).unwrap();
     assert_eq!(via_value, r#"{text:"hi"}"#);
-    assert_eq!(nbtx::from_string::<S>(&via_value).unwrap(), s);
+    assert_eq!(nbt::from_string::<S>(&via_value).unwrap(), s);
 
     // A `Vec<u8>` field is still a byte-array literal: only the string-shaped
     // type changed sides.
@@ -960,7 +960,7 @@ fn a_bstring_field_is_a_quoted_string_in_snbt_too() {
         blob: Vec<u8>,
     }
     assert_eq!(
-        nbtx::to_string(&Blob {
+        nbt::to_string(&Blob {
             blob: vec![104, 105]
         })
         .unwrap(),
@@ -976,9 +976,9 @@ fn a_bstring_field_is_a_quoted_string_in_snbt_too() {
     let names = Names {
         names: vec![BString::from("a"), BString::from("b")],
     };
-    assert_eq!(nbtx::to_string(&names).unwrap(), r#"{names:["a","b"]}"#);
+    assert_eq!(nbt::to_string(&names).unwrap(), r#"{names:["a","b"]}"#);
     assert_eq!(
-        nbtx::from_string::<Names>(r#"{names:["a","b"]}"#).unwrap(),
+        nbt::from_string::<Names>(r#"{names:["a","b"]}"#).unwrap(),
         names
     );
 }
@@ -988,13 +988,13 @@ fn a_bstring_field_is_a_quoted_string_in_snbt_too() {
 #[cfg(feature = "snbt")]
 #[test]
 fn a_named_root_roundtrips_through_snbt() {
-    let named = nbtx::Named {
+    let named = nbt::Named {
         name: BString::from("hello world"),
         value: 7i32,
     };
-    let text = nbtx::to_string(&named).unwrap();
+    let text = nbt::to_string(&named).unwrap();
     assert_eq!(text, r#"{name:"hello world",value:7}"#);
-    let back: nbtx::Named<i32> = nbtx::from_string(&text).unwrap();
+    let back: nbt::Named<i32> = nbt::from_string(&text).unwrap();
     assert_eq!(back.name, named.name);
     assert_eq!(back.value, named.value);
 }
@@ -1012,8 +1012,8 @@ fn a_non_utf8_bstring_field_renders_lossily_like_value_string() {
     let s = S {
         text: BString::from(vec![0xffu8, 0xfe]),
     };
-    let from_struct = nbtx::to_string(&s).unwrap();
-    let from_value = nbtx::to_string(&as_value(&s)).unwrap();
+    let from_struct = nbt::to_string(&s).unwrap();
+    let from_value = nbt::to_string(&as_value(&s)).unwrap();
     assert_eq!(from_struct, from_value);
     assert!(
         from_struct.starts_with("{text:\""),
@@ -1045,7 +1045,7 @@ fn a_bare_u8_field_encodes_as_a_byte_tag() {
     }
     for_each_endian!(check);
 
-    // It is the `Byte` tag, and the bytes are the ones nbtx already decoded
+    // It is the `Byte` tag, and the bytes are the ones nbt already decoded
     // before it could encode them.
     assert!(get(&as_value(&s), "a").is_byte());
     let equivalent = Value::Compound(Compound::from([(
@@ -1061,8 +1061,8 @@ fn a_bare_u8_field_encodes_as_a_byte_tag() {
         assert_eq!(from_be_bytes::<S>(&mut bytes.as_slice()).unwrap(), s);
         #[cfg(feature = "snbt")]
         {
-            let text = nbtx::to_string(&s).unwrap();
-            assert_eq!(nbtx::from_string::<S>(&text).unwrap(), s);
+            let text = nbt::to_string(&s).unwrap();
+            assert_eq!(nbt::from_string::<S>(&text).unwrap(), s);
         }
     }
 
@@ -1084,7 +1084,7 @@ fn a_bare_u8_field_encodes_as_a_byte_tag() {
 #[test]
 fn one_struct_covering_every_supported_field_shape() {
     #[derive(Facet, Debug, PartialEq)]
-    #[facet(nbtx::variant_as(str))]
+    #[facet(nbt::variant_as(str))]
     #[repr(u8)]
     enum Mode {
         Creative,
@@ -1155,27 +1155,27 @@ fn one_struct_covering_every_supported_field_shape() {
 
     let doc = as_value(&v);
     for (key, want) in [
-        ("flag", nbtx::FieldType::Byte),
-        ("byte", nbtx::FieldType::Byte),
-        ("short", nbtx::FieldType::Short),
-        ("int", nbtx::FieldType::Int),
-        ("long", nbtx::FieldType::Long),
-        ("float", nbtx::FieldType::Float),
-        ("double", nbtx::FieldType::Double),
-        ("text", nbtx::FieldType::String),
-        ("raw", nbtx::FieldType::String),
-        ("blob", nbtx::FieldType::ByteArray),
-        ("ints", nbtx::FieldType::IntArray),
-        ("longs", nbtx::FieldType::LongArray),
-        ("list", nbtx::FieldType::List),
-        ("fixed_bytes", nbtx::FieldType::ByteArray),
-        ("fixed_ints", nbtx::FieldType::IntArray),
-        ("fixed_list", nbtx::FieldType::List),
-        ("map", nbtx::FieldType::Compound),
-        ("nested", nbtx::FieldType::Compound),
-        ("dynamic", nbtx::FieldType::LongArray),
-        ("mode", nbtx::FieldType::String),
-        ("maybe", nbtx::FieldType::Int),
+        ("flag", nbt::FieldType::Byte),
+        ("byte", nbt::FieldType::Byte),
+        ("short", nbt::FieldType::Short),
+        ("int", nbt::FieldType::Int),
+        ("long", nbt::FieldType::Long),
+        ("float", nbt::FieldType::Float),
+        ("double", nbt::FieldType::Double),
+        ("text", nbt::FieldType::String),
+        ("raw", nbt::FieldType::String),
+        ("blob", nbt::FieldType::ByteArray),
+        ("ints", nbt::FieldType::IntArray),
+        ("longs", nbt::FieldType::LongArray),
+        ("list", nbt::FieldType::List),
+        ("fixed_bytes", nbt::FieldType::ByteArray),
+        ("fixed_ints", nbt::FieldType::IntArray),
+        ("fixed_list", nbt::FieldType::List),
+        ("map", nbt::FieldType::Compound),
+        ("nested", nbt::FieldType::Compound),
+        ("dynamic", nbt::FieldType::LongArray),
+        ("mode", nbt::FieldType::String),
+        ("maybe", nbt::FieldType::Int),
     ] {
         assert_eq!(
             get(&doc, key).discriminant(),

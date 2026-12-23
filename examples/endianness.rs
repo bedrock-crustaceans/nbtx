@@ -2,7 +2,7 @@
 //!
 //! `cargo run --example endianness`
 //!
-//! NBT is one tag model with three byte layouts. nbtx exposes each as a pair of
+//! NBT is one tag model with three byte layouts. nbt exposes each as a pair of
 //! free functions, and the variant is *not* recorded in the file — you have to
 //! know which one you are holding, exactly as Minecraft itself does.
 //!
@@ -14,7 +14,7 @@
 
 use byteorder::{BigEndian, LittleEndian};
 use facet::Facet;
-use nbtx::VarintEndian;
+use nbt::VarintEndian;
 
 #[derive(Facet, Debug, PartialEq)]
 struct Telemetry {
@@ -25,16 +25,16 @@ struct Telemetry {
     label: String,
 }
 
-fn main() -> Result<(), nbtx::Error> {
+fn main() -> Result<(), nbt::Error> {
     let sample = Telemetry {
         tick: 12,
         entity_id: 3,
         label: "spawn".to_owned(),
     };
 
-    let be = nbtx::to_be_bytes(&sample)?;
-    let le = nbtx::to_le_bytes(&sample)?;
-    let varint = nbtx::to_varint_bytes(&sample)?;
+    let be = nbt::to_be_bytes(&sample)?;
+    let le = nbt::to_le_bytes(&sample)?;
+    let varint = nbt::to_varint_bytes(&sample)?;
 
     println!("the same value in all three variants:");
     println!("  big-endian     {:>3} bytes  {}", be.len(), hex(&be));
@@ -55,16 +55,10 @@ fn main() -> Result<(), nbtx::Error> {
         100 - (varint.len() * 100 / be.len())
     );
 
+    assert_eq!(nbt::from_be_bytes::<Telemetry>(&mut be.as_slice())?, sample);
+    assert_eq!(nbt::from_le_bytes::<Telemetry>(&mut le.as_slice())?, sample);
     assert_eq!(
-        nbtx::from_be_bytes::<Telemetry>(&mut be.as_slice())?,
-        sample
-    );
-    assert_eq!(
-        nbtx::from_le_bytes::<Telemetry>(&mut le.as_slice())?,
-        sample
-    );
-    assert_eq!(
-        nbtx::from_varint_bytes::<Telemetry>(&mut varint.as_slice())?,
+        nbt::from_varint_bytes::<Telemetry>(&mut varint.as_slice())?,
         sample
     );
     println!("all three round-trip to the same value");
@@ -73,13 +67,13 @@ fn main() -> Result<(), nbtx::Error> {
     // which take the variant as a type parameter. Reach for these when the
     // variant is itself generic in your code — a codec parameterised over
     // `E: EndiannessImpl` only has to be written once.
-    let generic = nbtx::to_bytes::<LittleEndian>(&sample)?;
+    let generic = nbt::to_bytes::<LittleEndian>(&sample)?;
     assert_eq!(generic, le);
-    let generic_back = nbtx::from_bytes::<LittleEndian, Telemetry>(&mut generic.as_slice())?;
+    let generic_back = nbt::from_bytes::<LittleEndian, Telemetry>(&mut generic.as_slice())?;
     assert_eq!(generic_back, sample);
     // `BigEndian`/`LittleEndian` are byteorder's own marker types, re-exported;
-    // the varint variant has no byteorder equivalent, so nbtx defines its own.
-    assert_eq!(nbtx::to_bytes::<VarintEndian>(&sample)?, varint);
+    // the varint variant has no byteorder equivalent, so nbt defines its own.
+    assert_eq!(nbt::to_bytes::<VarintEndian>(&sample)?, varint);
     println!("`to_bytes::<LittleEndian>` is the same thing as `to_le_bytes`");
 
     // Nothing in the stream identifies the variant, so decoding with the wrong
@@ -87,11 +81,11 @@ fn main() -> Result<(), nbtx::Error> {
     // decoder never panics on bad input — but neither is recoverable, so track
     // the variant out of band.
     println!("\ndecoding with the wrong variant fails rather than silently lying:");
-    match nbtx::from_bytes::<BigEndian, Telemetry>(&mut le.as_slice()) {
+    match nbt::from_bytes::<BigEndian, Telemetry>(&mut le.as_slice()) {
         Ok(wrong) => println!("  little-endian bytes read as big-endian: {wrong:?}"),
         Err(err) => println!("  little-endian bytes read as big-endian: {err}"),
     }
-    match nbtx::from_bytes::<BigEndian, Telemetry>(&mut varint.as_slice()) {
+    match nbt::from_bytes::<BigEndian, Telemetry>(&mut varint.as_slice()) {
         Ok(wrong) => println!("  varint bytes read as big-endian: {wrong:?}"),
         Err(err) => println!("  varint bytes read as big-endian: {err}"),
     }

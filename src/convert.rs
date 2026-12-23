@@ -55,7 +55,7 @@ type Part<'f> = Partial<'f, true>;
 /// * a [`ValueList`] passes through as the `List` it already is
 /// * struct/map → `Compound`
 /// * a unit enum variant → whatever its mandatory
-///   `#[facet(nbtx::variant_as(<mode>))]` declares: a `String` of its
+///   `#[facet(nbt::variant_as(<mode>))]` declares: a `String` of its
 ///   (rename-aware) name, or its discriminant as a `Byte`/`Short`/`Int`/`Long`
 /// * a [`Value`] passes through unchanged, keeping the exact tag of every child
 /// * a `None` [`Option`] field is omitted from its compound
@@ -65,7 +65,7 @@ type Part<'f> = Partial<'f, true>;
 /// * [`Error::Unsupported`] for a type with no NBT representation (an enum
 ///   variant carrying data, a map with non-string keys, a bare `None`).
 /// * [`Error::MissingVariantAs`] for an enum that declared no
-///   `#[facet(nbtx::variant_as(...))]`, and
+///   `#[facet(nbt::variant_as(...))]`, and
 ///   [`Error::DiscriminantOutOfRange`] for a variant whose discriminant does not
 ///   fit the width it declared.
 /// * [`Error::MaxDepthExceeded`] if the value nests containers more deeply than
@@ -98,12 +98,12 @@ type Part<'f> = Partial<'f, true>;
 ///     health: f32,
 /// }
 ///
-/// let value = nbtx::to_value(&Player { name: "Steve".into(), health: 20.0 })?;
+/// let value = nbt::to_value(&Player { name: "Steve".into(), health: 20.0 })?;
 /// let compound = value.as_compound().expect("a struct is a compound");
 /// // Compound keys are `BString`, so look them up with a `&BStr`.
 /// assert!(compound[BStr::new("name")] == "Steve");
 /// assert!(compound[BStr::new("health")] == 20.0_f32);
-/// # Ok::<(), nbtx::Error>(())
+/// # Ok::<(), nbt::Error>(())
 /// ```
 pub fn to_value<'f>(value: &'f (impl Facet<'f> + ?Sized)) -> Result<Value, Error> {
     peek_to_value(Peek::new(value), 0)
@@ -327,7 +327,7 @@ fn map_to_value(peek: Peek, depth: usize) -> Result<Value, Error> {
 }
 
 /// Converts a unit enum variant into whichever [`Value`] its mandatory
-/// `#[facet(nbtx::variant_as(...))]` declared: a `String` of its (rename-aware)
+/// `#[facet(nbt::variant_as(...))]` declared: a `String` of its (rename-aware)
 /// name, or its discriminant as a `Byte`/`Short`/`Int`/`Long`, matching the tag
 /// the binary writer would have used byte for byte.
 fn enum_to_value(peek: Peek) -> Result<Value, Error> {
@@ -355,12 +355,12 @@ fn enum_to_value(peek: Peek) -> Result<Value, Error> {
 /// * A [`Value`] target captures the subtree unchanged, tags and all.
 /// * A struct matches compound keys against field names
 ///   (`#[facet(rename = "…")]`-aware). An unknown key is an error unless the
-///   struct opts out with `#[facet(nbtx::allow_unknown_fields)]`; a missing
+///   struct opts out with `#[facet(nbt::allow_unknown_fields)]`; a missing
 ///   [`Option`] field defaults to `None`.
 /// * `Vec<T>`/`[T; N]` accept `List`, `ByteArray`, `IntArray` and `LongArray`;
 ///   a map accepts a `Compound`.
 /// * An enum accepts exactly the tag its mandatory
-///   `#[facet(nbtx::variant_as(<mode>))]` declares — a `String` naming the
+///   `#[facet(nbt::variant_as(<mode>))]` declares — a `String` naming the
 ///   variant (`#[facet(rename = "...")]`-aware) or a fixed-width integer holding
 ///   its discriminant — and rejects a number no variant claims.
 /// * A field, or an enum's discriminant, additionally accepts every tag its
@@ -378,7 +378,7 @@ fn enum_to_value(peek: Peek) -> Result<Value, Error> {
 ///   (a `List` where an `i32` was expected, and so on).
 /// * [`Error::UnknownField`] for a compound key with no matching field.
 /// * [`Error::MissingVariantAs`] for an enum that declared no
-///   `#[facet(nbtx::variant_as(...))]`.
+///   `#[facet(nbt::variant_as(...))]`.
 /// * [`Error::LenientWidthOutOfRange`] when a tag
 ///   [`lenient_width`](crate::Attr::LenientWidth) allows carries a value the
 ///   declared type cannot hold exactly, and
@@ -393,7 +393,7 @@ fn enum_to_value(peek: Peek) -> Result<Value, Error> {
 ///
 /// ```
 /// use facet::Facet;
-/// use nbtx::{Compound, Value};
+/// use nbt::{Compound, Value};
 ///
 /// #[derive(Facet, Debug, PartialEq)]
 /// struct Player {
@@ -405,9 +405,9 @@ fn enum_to_value(peek: Peek) -> Result<Value, Error> {
 ///     ("name".into(), Value::String("Steve".into())),
 ///     ("health".into(), Value::Float(20.0)),
 /// ]));
-/// let player: Player = nbtx::from_value(value)?;
+/// let player: Player = nbt::from_value(value)?;
 /// assert_eq!(player, Player { name: "Steve".into(), health: 20.0 });
-/// # Ok::<(), nbtx::Error>(())
+/// # Ok::<(), nbt::Error>(())
 /// ```
 pub fn from_value<'f, T: Facet<'f>>(value: Value) -> Result<T, Error> {
     let p = Partial::alloc::<T>().map_err(reflect_err)?;
@@ -423,7 +423,7 @@ pub fn from_value<'f, T: Facet<'f>>(value: Value) -> Result<T, Error> {
 /// arm checks it against [`MAX_DEPTH`](crate::MAX_DEPTH) before recursing. The
 /// dispatch order mirrors `nbt::de::read_into` exactly.
 ///
-/// `lenient` is the `#[facet(nbtx::lenient_width(...))]` declaration of the
+/// `lenient` is the `#[facet(nbt::lenient_width(...))]` declaration of the
 /// struct field this subtree came from, carried down so that one declaration
 /// widens every element of a `Vec` and the inside of an `Option` alike.
 fn value_into<'f>(
@@ -496,7 +496,7 @@ fn value_into_leaf<'f>(
 
     match shape.ty {
         // A unit enum variant is represented as its enum's mandatory
-        // `#[facet(nbtx::variant_as(...))]` says (see `enum_to_value`); a
+        // `#[facet(nbt::variant_as(...))]` says (see `enum_to_value`); a
         // data-carrying variant is rejected there and so never appears in a
         // `Value`. Selecting a data-carrying variant here would still leave its
         // fields unset, which `Partial::build` then reports on its own.
@@ -517,7 +517,7 @@ fn enum_from_value<'f>(
     let expected = mode.tag();
     let actual = value_tag(&value);
     if actual != expected {
-        // A tag the enum's own `#[facet(nbtx::lenient_width(...))]` names is
+        // A tag the enum's own `#[facet(nbt::lenient_width(...))]` names is
         // converted into the mode's width instead of being refused.
         if lenient.accepts(actual)
             && let Some(wire) = wire_scalar(&value)
@@ -558,7 +558,7 @@ fn value_into_scalar(
         .ok_or_else(|| unsupported("deserialization of this scalar type is not supported"))?;
     let actual = value_tag(&value);
     if actual != expected {
-        // `#[facet(nbtx::lenient_width(...))]` names the other tags this field
+        // `#[facet(nbt::lenient_width(...))]` names the other tags this field
         // takes; each is converted losslessly or reported.
         if lenient.accepts(actual)
             && let Some(wire) = wire_scalar(&value)
@@ -722,7 +722,7 @@ fn value_into_map<'f>(
 /// Reads a `Compound` into a `#[derive(Facet)]` struct.
 ///
 /// An unrecognised key is an [`Error::UnknownField`] unless the struct carries
-/// `#[facet(nbtx::allow_unknown_fields)]`, in which case it is skipped. Fields
+/// `#[facet(nbt::allow_unknown_fields)]`, in which case it is skipped. Fields
 /// with no matching key are left unset; `Partial::build` then defaults `Option`
 /// fields to `None` and reports any other omission.
 fn value_into_struct<'f>(
@@ -738,7 +738,7 @@ fn value_into_struct<'f>(
     let Type::User(UserType::Struct(st)) = shape.ty else {
         return Err(unsupported("expected a struct"));
     };
-    let allow_unknown = crate::has_nbtx_attr(shape, "allow_unknown_fields");
+    let allow_unknown = crate::has_nbt_attr(shape, "allow_unknown_fields");
 
     let mut p = p;
     for (key, entry) in entries {

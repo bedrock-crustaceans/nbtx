@@ -1,4 +1,4 @@
-//! The dynamic [`nbtx::Value`] tree: building NBT without a Rust schema,
+//! The dynamic [`nbt::Value`] tree: building NBT without a Rust schema,
 //! inspecting it, and the tag fidelity a derived struct cannot give you.
 //!
 //! `cargo run --example value`
@@ -9,9 +9,9 @@
 //! `examples/structs.rs`.
 
 use bstr::{BStr, BString};
-use nbtx::{Compound, Value, ValueList};
+use nbt::{Compound, Value, ValueList};
 
-fn main() -> Result<(), nbtx::Error> {
+fn main() -> Result<(), nbt::Error> {
     // `Compound` is a type alias, so this code is identical whether the crate
     // was built with `preserve_order` (an `IndexMap`, the default) or without
     // it (a sorted `BTreeMap`). Only the resulting key order differs.
@@ -49,8 +49,8 @@ fn main() -> Result<(), nbtx::Error> {
         println!("  tag {:>2}  {key:<11} {entry:?}", entry.discriminant());
     }
 
-    let bytes = nbtx::to_be_bytes(&value)?;
-    let decoded: Value = nbtx::from_be_bytes(&mut bytes.as_slice())?;
+    let bytes = nbt::to_be_bytes(&value)?;
+    let decoded: Value = nbt::from_be_bytes(&mut bytes.as_slice())?;
     assert_eq!(decoded, value);
     println!(
         "\n{} bytes, and every tag survives the round-trip",
@@ -111,7 +111,7 @@ fn main() -> Result<(), nbtx::Error> {
         ("alpha".into(), Value::Byte(2)),
         ("middle".into(), Value::Byte(3)),
     ]));
-    let reencoded: Value = nbtx::from_be_bytes(&mut nbtx::to_be_bytes(&ordered)?.as_slice())?;
+    let reencoded: Value = nbt::from_be_bytes(&mut nbt::to_be_bytes(&ordered)?.as_slice())?;
     let keys: Vec<_> = reencoded
         .as_compound()
         .expect("a compound")
@@ -126,7 +126,7 @@ fn main() -> Result<(), nbtx::Error> {
     }
 
     // A `List` carries a single element-type byte for the whole list, so a
-    // heterogeneous one cannot be written. nbtx rejects it up front rather than
+    // heterogeneous one cannot be written. nbt rejects it up front rather than
     // emitting a stream that would decode into different data.
     // `Value::List` holds a `ValueList`, so the refusal happens where the list
     // is built rather than on the way out — the bad document never exists.

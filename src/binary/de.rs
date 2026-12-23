@@ -9,18 +9,18 @@
 //!   element type — an empty one included.
 //! * A `#[derive(Facet)]` struct matches NBT keys against field names
 //!   (`#[facet(rename = "...")]`-aware); an unknown key is an error unless the
-//!   struct opts out with `#[facet(nbtx::allow_unknown_fields)]`, and missing
+//!   struct opts out with `#[facet(nbt::allow_unknown_fields)]`, and missing
 //!   `Option` fields default to `None`.
 //! * `Vec<T>`/`[T; N]` read `List`, `ByteArray`, `IntArray` or `LongArray`
 //!   tags; a map reads a `Compound`.
-//! * An enum reads the tag its mandatory `#[facet(nbtx::variant_as(<mode>))]`
+//! * An enum reads the tag its mandatory `#[facet(nbt::variant_as(<mode>))]`
 //!   declares — a `String` naming the variant (`#[facet(rename = "...")]`-aware)
 //!   or a fixed-width integer holding its discriminant — and errors if the enum
 //!   declared no mode, if the tag is a different one, or if no variant claims
 //!   the number that arrived.
 //!
 //! A field (or an enum's discriminant) may accept *more* than its own tag by
-//! naming the others in `#[facet(nbtx::lenient_width(<types>))]`; each is then
+//! naming the others in `#[facet(nbt::lenient_width(<types>))]`; each is then
 //! converted into the declared type losslessly or reported. That is a decode-only
 //! tolerance — `nbt::ser` never consults it — and the rules live in
 //! [`crate::reflect`], shared with the other two codecs. See
@@ -33,10 +33,10 @@ use facet::Facet;
 use facet_core::{Def, ScalarType, Shape, Type, UserType};
 use facet_reflect::Partial;
 
+use crate::binary::io;
+use crate::binary::source::{Budget, Source};
 use crate::error::UnexpectedEnd;
 use crate::named;
-use crate::nbt::io;
-use crate::nbt::source::{Budget, Source};
 // Shared with the SNBT codec and the `Value` conversion; see `crate::reflect`.
 use crate::reflect::{
     Lenient, VariantAs, WireScalar, is_bstring, is_value, is_value_list, lenient_discriminant,
@@ -55,7 +55,7 @@ type Part<'f> = Partial<'f, true>;
 /// reader checks it against [`MAX_DEPTH`](crate::MAX_DEPTH) before recursing, so
 /// a maliciously deep document errors out instead of overflowing the stack.
 ///
-/// `lenient` is the `#[facet(nbtx::lenient_width(...))]` declaration of the
+/// `lenient` is the `#[facet(nbt::lenient_width(...))]` declaration of the
 /// struct field this subtree belongs to, carried down so that one declaration
 /// widens every element of a `Vec` and the inside of an `Option` alike. It is
 /// one `Copy` byte precisely because it rides this recursive path.
@@ -167,7 +167,7 @@ fn read_leaf<'f, F: EndiannessImpl, R: Budget>(
 
     match shape.ty {
         // A unit enum variant arrives in whichever form the enum's mandatory
-        // `#[facet(nbtx::variant_as(...))]` declared — its name as a String tag,
+        // `#[facet(nbt::variant_as(...))]` declared — its name as a String tag,
         // or its discriminant as a fixed-width scalar (see `write_enum` in
         // `nbt::ser`). A data-carrying variant is rejected on write and so never
         // appears on the wire; selecting one here would still leave its fields
@@ -189,7 +189,7 @@ fn read_enum<'f, F: EndiannessImpl, R: Budget>(
     let lenient = Lenient::of_enum(shape, mode)?;
     let expected = mode.tag();
     if tag != expected {
-        // A tag the enum's own `#[facet(nbtx::lenient_width(...))]` names is
+        // A tag the enum's own `#[facet(nbt::lenient_width(...))]` names is
         // converted into the mode's width instead of being refused.
         if lenient.accepts(tag) {
             let disc = lenient_discriminant(read_wire::<F, R>(r, tag)?, mode)?;
@@ -218,7 +218,7 @@ fn read_enum<'f, F: EndiannessImpl, R: Budget>(
 /// Reads one scalar payload at the width `tag` names, without regard to what it
 /// is going to be stored in.
 ///
-/// Only reached through a `#[facet(nbtx::lenient_width(...))]` declaration,
+/// Only reached through a `#[facet(nbt::lenient_width(...))]` declaration,
 /// which can only name the six scalar tags — so the fallback arm is
 /// unreachable, and is written as the tag mismatch it would be rather than a
 /// panic.
@@ -243,7 +243,7 @@ fn read_scalar<'f, F: EndiannessImpl, R: Budget>(
     r: &mut R,
     lenient: Lenient,
 ) -> Result<Part<'f>, Error> {
-    // `#[facet(nbtx::lenient_width(...))]` names the other tags this field
+    // `#[facet(nbt::lenient_width(...))]` names the other tags this field
     // takes; each is read at its own width and then converted losslessly into
     // the declared type, or reported. The field's own tag never gets here, so a
     // listed tag that happens to *be* the natural one changes nothing.
@@ -435,7 +435,7 @@ fn read_map<'f, F: EndiannessImpl, R: Budget>(
 /// Reads a `Compound` into a `#[derive(Facet)]` struct.
 ///
 /// * An unrecognised key is an [`Error::UnknownField`] unless the struct carries
-///   `#[facet(nbtx::allow_unknown_fields)]`, in which case its payload is parsed
+///   `#[facet(nbt::allow_unknown_fields)]`, in which case its payload is parsed
 ///   and discarded (the pre-4.0 behaviour).
 /// * A key that repeats keeps the value of its *first* occurrence, matching
 ///   [`io::read_compound`].
@@ -453,7 +453,7 @@ fn read_struct<'f, F: EndiannessImpl, R: Budget>(
     let Type::User(UserType::Struct(st)) = shape.ty else {
         return Err(unsupported("expected a struct"));
     };
-    let allow_unknown = crate::has_nbtx_attr(shape, "allow_unknown_fields");
+    let allow_unknown = crate::has_nbt_attr(shape, "allow_unknown_fields");
 
     let mut filled = vec![false; st.fields.len()];
     let mut p = p;
@@ -498,7 +498,7 @@ fn read_struct<'f, F: EndiannessImpl, R: Budget>(
 ///
 /// Any root tag except `TAG_End` is accepted, and the root *name* is discarded —
 /// exactly the mirror image of what [`to_bytes`](crate::to_bytes) writes, so
-/// every `T` nbtx can encode it can also decode. To read the root name, decode
+/// every `T` nbt can encode it can also decode. To read the root name, decode
 /// into a [`Named<T>`](crate::Named).
 pub fn from_bytes<'f, F: EndiannessImpl, T: Facet<'f>>(
     reader: &mut impl ReadBytesExt,

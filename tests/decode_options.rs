@@ -2,9 +2,7 @@
 
 use std::collections::HashMap;
 
-use nbtx::{
-    DecodeOptions, Error, Value, from_le_bytes, from_le_bytes_with, from_varint_bytes_with,
-};
+use nbt::{DecodeOptions, Error, Value, from_le_bytes, from_le_bytes_with, from_varint_bytes_with};
 
 fn options(max_bytes: usize, max_nodes: usize, max_depth: usize) -> DecodeOptions {
     DecodeOptions {

@@ -10,7 +10,7 @@
 //!   `Vec<i64>`/`[i64; N]` → `LongArray`, any other list/array → `List`
 //! * struct/map → `Compound`
 //! * a unit enum variant → whatever its mandatory
-//!   `#[facet(nbtx::variant_as(<mode>))]` declares: its (rename-aware) name as a
+//!   `#[facet(nbt::variant_as(<mode>))]` declares: its (rename-aware) name as a
 //!   `String`, or its discriminant as a `Byte`/`Short`/`Int`/`Long`. See
 //!   [`VariantAs`](crate::reflect::VariantAs); an enum without the attribute is
 //!   an [`Error::MissingVariantAs`](crate::Error::MissingVariantAs).
@@ -40,8 +40,8 @@ use facet::Facet;
 use facet_core::{Def, ScalarType, Type, UserType};
 use facet_reflect::Peek;
 
+use crate::binary::io;
 use crate::named;
-use crate::nbt::io;
 // The type→tag convention and the error constructors are shared with the SNBT
 // codec and the `Value` conversion, so they live in `crate::reflect`.
 use crate::reflect::{
@@ -302,7 +302,7 @@ fn write_map<F: EndiannessImpl, W: WriteBytesExt>(
 }
 
 /// Writes a unit enum variant, in whichever form its
-/// `#[facet(nbtx::variant_as(...))]` declared: its (rename-aware) name as a
+/// `#[facet(nbt::variant_as(...))]` declared: its (rename-aware) name as a
 /// `String` payload, or its discriminant as a `Byte`/`Short`/`Int`/`Long` of the
 /// declared width. The mode itself is resolved in [`crate::reflect`], shared
 /// with the SNBT writer and the `Value` conversion.

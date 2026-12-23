@@ -7,7 +7,7 @@
 #![cfg(feature = "nbt")]
 
 use facet::Facet;
-use nbtx::{Named, Value, from_be_bytes, to_be_bytes};
+use nbt::{Named, Value, from_be_bytes, to_be_bytes};
 
 const BIG_TEST_NBT: &[u8] = include_bytes!("fixtures/bigtest.nbt");
 const HELLO_WORLD_NBT: &[u8] = include_bytes!("fixtures/hello_world.nbt");

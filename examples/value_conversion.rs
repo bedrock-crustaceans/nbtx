@@ -1,5 +1,5 @@
-//! [`nbtx::to_value`] and [`nbtx::from_value`]: moving between a typed struct
-//! and the dynamic [`nbtx::Value`] tree *without* encoding anything.
+//! [`nbt::to_value`] and [`nbt::from_value`]: moving between a typed struct
+//! and the dynamic [`nbt::Value`] tree *without* encoding anything.
 //!
 //! `cargo run --example value_conversion`
 //!
@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 
 use bstr::{BStr, BString};
 use facet::Facet;
-use nbtx::{Value, ValueList};
+use nbt::{Value, ValueList};
 
 #[derive(Facet, Debug, PartialEq)]
 struct Player {
@@ -41,7 +41,7 @@ struct Player {
     extra: Value,
 }
 
-fn main() -> Result<(), nbtx::Error> {
+fn main() -> Result<(), nbt::Error> {
     let player = Player {
         name: "Steve".to_owned(),
         inventory_bits: vec![0b1010_1010, 0x0f],
@@ -57,7 +57,7 @@ fn main() -> Result<(), nbtx::Error> {
 
     // --- struct -> Value ---------------------------------------------------
 
-    let value = nbtx::to_value(&player)?;
+    let value = nbt::to_value(&player)?;
     let compound = value.as_compound().expect("a struct becomes a Compound");
 
     // `discriminant()` is the on-wire tag byte, so this listing *is* the
@@ -96,7 +96,7 @@ fn main() -> Result<(), nbtx::Error> {
     map.insert("health".into(), Value::Float(11.5));
     map.insert("nickname".into(), Value::String("Steve the Builder".into()));
 
-    let updated: Player = nbtx::from_value(Value::Compound(map))?;
+    let updated: Player = nbt::from_value(Value::Compound(map))?;
     println!(
         "\nafter patching the tree: health {}, nickname {:?}",
         updated.health, updated.nickname
@@ -114,8 +114,8 @@ fn main() -> Result<(), nbtx::Error> {
     // That is what makes it safe to mix the two paths in one program.
     #[cfg(feature = "nbt")]
     {
-        let bytes = nbtx::to_be_bytes(&player)?;
-        let decoded: Value = nbtx::from_be_bytes(&mut bytes.as_slice())?;
+        let bytes = nbt::to_be_bytes(&player)?;
+        let decoded: Value = nbt::from_be_bytes(&mut bytes.as_slice())?;
         assert_eq!(
             value, decoded,
             "to_value must match a decode of this value's own bytes"
@@ -139,13 +139,13 @@ fn main() -> Result<(), nbtx::Error> {
         .into_iter()
         .collect(),
     );
-    match nbtx::from_value::<Player>(wrong) {
+    match nbt::from_value::<Player>(wrong) {
         Ok(_) => unreachable!("an Int cannot fill a String field"),
         Err(err) => println!("\ntag mismatches are errors, not coercions: {err}"),
     }
 
     // Unknown keys are refused too, so schema drift cannot silently drop data.
-    // Opt a single struct out with `#[facet(nbtx::allow_unknown_fields)]`.
+    // Opt a single struct out with `#[facet(nbt::allow_unknown_fields)]`.
     #[derive(Facet, Debug)]
     struct Small {
         name: String,
@@ -158,7 +158,7 @@ fn main() -> Result<(), nbtx::Error> {
         .into_iter()
         .collect(),
     );
-    match nbtx::from_value::<Small>(extra_key) {
+    match nbt::from_value::<Small>(extra_key) {
         Ok(_) => unreachable!("an unknown key must be refused by default"),
         Err(err) => println!("unknown keys are refused by default: {err}"),
     }

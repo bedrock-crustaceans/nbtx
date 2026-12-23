@@ -7,13 +7,13 @@
 //! every accepted spelling is a compatibility promise and every rejected one is
 //! an error message someone will read.
 //!
-//! Where nbtx diverges from vanilla Java-Edition SNBT the divergence is asserted
+//! Where nbt diverges from vanilla Java-Edition SNBT the divergence is asserted
 //! explicitly, so it is a recorded decision rather than an accident.
 
 #![cfg(feature = "snbt")]
 
 use bstr::BString;
-use nbtx::{Compound, Value, ValueList, from_string, to_string};
+use nbt::{Compound, Value, ValueList, from_string, to_string};
 
 /// Parses `{a:<literal>}` and returns the value bound to `a`.
 #[track_caller]
@@ -130,7 +130,7 @@ fn a_suffixed_literal_out_of_range_is_an_error() {
         let src = format!("{{a:{literal}}}");
         let res: Result<Value, _> = from_string(&src);
         assert!(
-            matches!(res, Err(nbtx::Error::ParseIntError(_))),
+            matches!(res, Err(nbt::Error::ParseIntError(_))),
             "{literal} must be a range error, got {res:?}"
         );
     }
@@ -162,7 +162,7 @@ fn a_lone_suffix_letter_is_a_string() {
     }
 }
 
-/// nbtx follows vanilla and reads bare `true`/`false` as `Byte(1)`/`Byte(0)`.
+/// nbt follows vanilla and reads bare `true`/`false` as `Byte(1)`/`Byte(0)`.
 /// The match is case-*sensitive*, so `True` remains a string — which matters,
 /// because a mixed-case token is far more likely to be a block state than a
 /// boolean.
@@ -318,7 +318,7 @@ fn the_string_fallback_does_not_swallow_malformed_numbers() {
         assert!(
             matches!(
                 res,
-                Err(nbtx::Error::ParseIntError(_) | nbtx::Error::ParseFloatError(_))
+                Err(nbt::Error::ParseIntError(_) | nbt::Error::ParseFloatError(_))
             ),
             "{token} must stay a number error, got {res:?}"
         );
@@ -336,7 +336,7 @@ fn the_string_fallback_does_not_swallow_malformed_numbers() {
 }
 
 /// Real block/item ids must survive a full text round-trip, not merely parse:
-/// nbtx's own writer quotes every string, so the bare form only ever arrives
+/// nbt's own writer quotes every string, so the bare form only ever arrives
 /// from hand-written or foreign SNBT.
 #[test]
 fn barewords_that_end_in_a_suffix_letter_roundtrip() {
@@ -521,7 +521,7 @@ fn a_typed_array_does_not_count_towards_the_depth_limit() {
     std::thread::Builder::new()
         .stack_size(8 * 1024 * 1024)
         .spawn(|| {
-            let depth = nbtx::MAX_DEPTH;
+            let depth = nbt::MAX_DEPTH;
             let input = format!("{}[I;1,2]{}", "{a:".repeat(depth), "}".repeat(depth));
             let res: Result<Value, _> = from_string(&input);
             assert!(

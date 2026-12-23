@@ -1,7 +1,7 @@
 <br />
 <div align="center">
 
-# nbtx
+# nbt
 
 A Named Binary Tag (NBT) library for Minecraft, written in pure Rust.
 
@@ -20,17 +20,17 @@ A Named Binary Tag (NBT) library for Minecraft, written in pure Rust.
 [rust_badge_url]: https://img.shields.io/badge/rust-2024-%23D34516?style=flat-square&logo=rust&logoColor=%23D34516&labelColor=white
 [rust_url]: https://rust-lang.org/
 
-[crates_badge_url]: https://img.shields.io/crates/v/nbtx?style=flat-square
-[crates_url]: https://crates.io/crates/nbtx
+[crates_badge_url]: https://img.shields.io/crates/v/nbt?style=flat-square
+[crates_url]: https://crates.io/crates/nbt
 
-[docs_badge_url]: https://img.shields.io/docsrs/nbtx?style=flat-square
-[docs_url]: https://docs.rs/nbtx
+[docs_badge_url]: https://img.shields.io/docsrs/nbt?style=flat-square
+[docs_url]: https://docs.rs/nbt
 
 [license_badge_url]: https://img.shields.io/github/license/bedrock-crustaceans/nbtx?style=flat-square
 [license_url]: LICENSE
 <!-- BADGES -->
 
-nbtx reads and writes NBT, the tagged binary format Minecraft uses for worlds, items, entities and network payloads. It is built for **Bedrock Edition** first, but speaks every wire variant, so Java Edition files work too. Part of the [bedrock-crustaceans](https://github.com/bedrock-crustaceans) ecosystem.
+nbt reads and writes NBT, the tagged binary format Minecraft uses for worlds, items, entities and network payloads. It is built for **Bedrock Edition** first, but speaks every wire variant, so Java Edition files work too. Part of the [bedrock-crustaceans](https://github.com/bedrock-crustaceans) ecosystem.
 
 ### Features
 
@@ -42,9 +42,9 @@ nbtx reads and writes NBT, the tagged binary format Minecraft uses for worlds, i
 
 ```toml
 [dependencies]
-nbtx = "4.0"
+nbt = "4.0"
 # `#[derive(Facet)]` expands to `::facet::` paths, so your crate needs facet itself.
-# Keep it on the same version nbtx uses, or the derive targets a different trait.
+# Keep it on the same version nbt uses, or the derive targets a different trait.
 facet = { version = "0.50.0-rc.7", features = ["bstr"] }
 # Only needed for `BString` fields - NBT strings that may not be valid UTF-8.
 bstr = "1"
@@ -66,8 +66,8 @@ bstr = "1"
 
     let player = Player { name: "Steve".to_owned(), level: 42, health: 19.5 };
 
-    let bytes = nbtx::to_be_bytes(&player)?;
-    let decoded: Player = nbtx::from_be_bytes(&mut bytes.as_slice())?;
+    let bytes = nbt::to_be_bytes(&player)?;
+    let decoded: Player = nbt::from_be_bytes(&mut bytes.as_slice())?;
     assert_eq!(decoded, player);
     ```
 
@@ -75,18 +75,18 @@ bstr = "1"
 
     ```rust
     // `level.dat`, world data and other files on disk
-    let disk = nbtx::to_le_bytes(&player)?;
-    let player: Player = nbtx::from_le_bytes(&mut disk.as_slice())?;
+    let disk = nbt::to_le_bytes(&player)?;
+    let player: Player = nbt::from_le_bytes(&mut disk.as_slice())?;
 
     // packets on the wire - small ints and short strings shrink to a single byte
-    let wire = nbtx::to_varint_bytes(&player)?;
-    let player: Player = nbtx::from_varint_bytes(&mut wire.as_slice())?;
+    let wire = nbt::to_varint_bytes(&player)?;
+    let player: Player = nbt::from_varint_bytes(&mut wire.as_slice())?;
     ```
 
 - dynamic values:
 
     ```rust
-    use nbtx::{Compound, Value, ValueList};
+    use nbt::{Compound, Value, ValueList};
 
     let item = Value::Compound(Compound::from_iter([
         ("id".into(), Value::String("minecraft:diamond_sword".into())),
@@ -94,8 +94,8 @@ bstr = "1"
         ("Lore".into(), Value::List(ValueList::Int(vec![1, 2, 3]))),
     ]));
 
-    let bytes = nbtx::to_le_bytes(&item)?;
-    let decoded: Value = nbtx::from_le_bytes(&mut bytes.as_slice())?;
+    let bytes = nbt::to_le_bytes(&item)?;
+    let decoded: Value = nbt::from_le_bytes(&mut bytes.as_slice())?;
 
     let count = decoded.as_compound().unwrap()[bstr::BStr::new("Count")].as_byte();
     ```
@@ -103,8 +103,8 @@ bstr = "1"
 - snbt:
 
     ```rust
-    let text = nbtx::to_string(&item)?;   // {id:"minecraft:diamond_sword",Count:1b,...}
-    let parsed: Value = nbtx::from_string(&text)?;
+    let text = nbt::to_string(&item)?;   // {id:"minecraft:diamond_sword",Count:1b,...}
+    let parsed: Value = nbt::from_string(&text)?;
     assert_eq!(parsed, item);
     ```
 
@@ -151,8 +151,8 @@ cargo run --example snbt --features snbt
 | [`value_conversion`](examples/value_conversion.rs) | `to_value`/`from_value`: struct ⇄ `Value` directly, with no bytes in between. |
 | [`named_root`](examples/named_root.rs) | The document root name and the `Named<T>` wrapper that preserves it. |
 | [`non_utf8`](examples/non_utf8.rs) | NBT strings are raw bytes; `bstr::BString` fields keep them losslessly. |
-| [`unknown_fields`](examples/unknown_fields.rs) | Unknown compound keys are an error by default, plus the `#[facet(nbtx::allow_unknown_fields)]` opt-out. |
-| [`errors`](examples/errors.rs) | Malformed, truncated and hostile input, and the typed `nbtx::Error` each one produces. |
+| [`unknown_fields`](examples/unknown_fields.rs) | Unknown compound keys are an error by default, plus the `#[facet(nbt::allow_unknown_fields)]` opt-out. |
+| [`errors`](examples/errors.rs) | Malformed, truncated and hostile input, and the typed `nbt::Error` each one produces. |
 | [`snbt`](examples/snbt.rs) | The human-readable SNBT text form. |
 | [`server_dat`](examples/server_dat.rs) | Decoding a real Minecraft `servers.dat`, with a schema and without. |
 | [`in_writer`](examples/in_writer.rs) | Embedding NBT inside a larger byte stream, and reading it back out. |
