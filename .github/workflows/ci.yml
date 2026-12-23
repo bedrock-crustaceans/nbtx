@@ -1,81 +1,128 @@
-name: Continuous integration
+name: CI
 
 on:
   push:
-    branches: ["master"]
+    branches: [main]
   pull_request:
-    branches: ["master"]
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
 
 jobs:
-  check:
-    name: Check
-    permissions:
-      contents: read
-      pull-requests: write
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v2
-      - uses: actions-rs/toolchain@v1
-        with:
-          profile: minimal
-          toolchain: stable
-          override: true
-      - uses: actions-rs/cargo@v1
-        with:
-          command: check
-          args: --all
-
-  test:
-    name: Test Suite
-    permissions:
-      contents: read
-      pull-requests: write
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v2
-      - uses: actions-rs/toolchain@v1
-        with:
-          profile: minimal
-          toolchain: stable
-          override: true
-      - uses: actions-rs/cargo@v1
-        with:
-          command: test
-          args: --all
-
   fmt:
-    name: Rustfmt
-    permissions:
-      contents: read
-      pull-requests: write
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
-      - uses: actions-rs/toolchain@v1
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          profile: minimal
-          toolchain: stable
-          override: true
-      - run: rustup component add rustfmt
-      - uses: actions-rs/cargo@v1
-        with:
-          command: fmt
-          args: --all -- --check
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+      - run: cargo fmt --manifest-path benches/Cargo.toml -- --check
+      - run: cargo fmt --manifest-path fuzz/Cargo.toml -- --check
 
   clippy:
-    name: Clippy
-    permissions:
-      contents: read
-      pull-requests: write
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        features: ["--no-default-features", "", "--no-default-features --features facet", "--no-default-features --features serde", "--no-default-features --features bedrock", "--no-default-features --features java", "--no-default-features --features little-endian", "--features facet,serde", "--all-features"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --all-targets ${{ matrix.features }} -- -D warnings
+
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        features: ["--no-default-features", "", "--no-default-features --features facet", "--no-default-features --features serde", "--no-default-features --features bedrock", "--no-default-features --features java", "--no-default-features --features little-endian", "--features facet,serde", "--all-features"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test ${{ matrix.features }}
+
+  examples:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
-      - uses: actions-rs/toolchain@v1
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          profile: minimal
-          toolchain: stable
-          override: true
-      - run: rustup component add clippy
-      - uses: actions-rs/cargo@v1
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo run --example level_dat --no-default-features --features little-endian
+      - run: |
+          for example in encodings errors hello_world serde server_dat snbt structs value; do
+            cargo run --example "$example" --all-features
+          done
+      - run: cargo clippy --manifest-path benches/Cargo.toml --all-targets -- -D warnings
+      - run: cargo bench --manifest-path benches/Cargo.toml --no-run
+
+  deps:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo tree --no-default-features -e normal
+      - run: "! cargo tree --no-default-features -e normal --prefix none | grep -i -E 'facet|serde'"
+      - run: cargo tree --no-default-features --features serde -e normal
+      - run: "! cargo tree --no-default-features --features serde -e normal --prefix none | grep -i facet"
+
+  doc:
+    runs-on: ubuntu-latest
+    env:
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo doc --no-deps --all-features
+      - run: cargo doc --no-deps --no-default-features
+      - run: cargo doc --no-deps --no-default-features --features serde
+
+  docsrs:
+    runs-on: ubuntu-latest
+    env:
+      RUSTDOCFLAGS: -D warnings --cfg docsrs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo doc --no-deps --all-features
+      - run: cargo bench --manifest-path benches/Cargo.toml --features nightly --no-run
+
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.92
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --all-features
+      - run: cargo check --no-default-features
+      - run: cargo check --no-default-features --features serde
+      - run: cargo check --no-default-features --features bedrock
+      - run: cargo check --no-default-features --features java
+      - run: cargo check --no-default-features --features little-endian
+
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
         with:
-          command: clippy
+          workspaces: fuzz
+      - run: cargo install cargo-fuzz --locked
+      - run: |
+          for target in binary snbt serde; do
+            cargo fuzz run "$target" -- -max_total_time=60
+          done
