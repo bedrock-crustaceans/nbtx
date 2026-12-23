@@ -3,10 +3,9 @@
 
 # nbt
 
-A Named Binary Tag (NBT) library for Minecraft, written in pure Rust.
+Named Binary Tag (NBT) for Minecraft, written in Rust.
 
 [![rust][rust_badge_url]][rust_url]
-[![format][format_badge_url]][format_url]
 [![crates.io][crates_badge_url]][crates_url]
 [![docs.rs][docs_badge_url]][docs_url]
 [![license][license_badge_url]][license_url]
@@ -14,9 +13,6 @@ A Named Binary Tag (NBT) library for Minecraft, written in pure Rust.
 </div>
 
 <!-- BADGES -->
-[format_badge_url]: https://img.shields.io/badge/format-nbt-black?style=flat-square
-[format_url]: https://minecraft.wiki/w/NBT_format
-
 [rust_badge_url]: https://img.shields.io/badge/rust-2024-%23D34516?style=flat-square&logo=rust&logoColor=%23D34516&labelColor=white
 [rust_url]: https://rust-lang.org/
 
@@ -26,141 +22,163 @@ A Named Binary Tag (NBT) library for Minecraft, written in pure Rust.
 [docs_badge_url]: https://img.shields.io/docsrs/nbt?style=flat-square
 [docs_url]: https://docs.rs/nbt
 
-[license_badge_url]: https://img.shields.io/github/license/bedrock-crustaceans/nbtx?style=flat-square
-[license_url]: LICENSE
+[license_badge_url]: https://img.shields.io/github/license/bedrock-crustaceans/nbt?style=flat-square
+[license_url]: https://github.com/bedrock-crustaceans/nbt/blob/main/LICENSE
 <!-- BADGES -->
 
-nbt reads and writes NBT, the tagged binary format Minecraft uses for worlds, items, entities and network payloads. It is built for **Bedrock Edition** first, but speaks every wire variant, so Java Edition files work too. Part of the [bedrock-crustaceans](https://github.com/bedrock-crustaceans) ecosystem.
+Reads and writes NBT in every encoding: Java big-endian, Bedrock little-endian and both network formats. Documents decode into a dynamic `Value` tree keeping every tag, or into your own types through [facet](https://crates.io/crates/facet) or [serde](https://serde.rs). SNBT, the text format used in commands, is supported too. Decoding has limits on by default, returning an error on untrusted input instead of exhausting memory or stack.
 
-### Features
-
-- **every variant** - big-endian, little-endian and varint NBT, plus SNBT text.
-- **typed or dynamic** - map structs with `#[derive(Facet)]`, or use the schemaless `Value` tree.
-- **lossless and safe** - byte-for-byte round-trips, and bad input returns an error, never a panic.
+This crate was previously published as `nbtx`. See [MIGRATING.md](https://github.com/bedrock-crustaceans/nbt/blob/main/MIGRATING.md) for what changed.
 
 ### Installation
 
 ```toml
 [dependencies]
-nbt = "4.0"
-# `#[derive(Facet)]` expands to `::facet::` paths, so your crate needs facet itself.
-# Keep it on the same version nbt uses, or the derive targets a different trait.
-facet = { version = "0.50.0-rc.7", features = ["bstr"] }
-# Only needed for `BString` fields - NBT strings that may not be valid UTF-8.
-bstr = "1"
+nbt = { version = "0.1", features = ["facet"] }
+facet = "=0.50.0-rc.7"
 ```
+
+For a Bedrock server that only needs the little-endian encodings:
+
+```toml
+nbt = { version = "0.1", default-features = false, features = ["bedrock", "serde"] }
+```
+
+| Feature | Default | Adds |
+| --- | --- | --- |
+| `snbt` | yes | `nbt::snbt`, and `Display`/`FromStr` for `Value`, `Compound` and `List` |
+| `java` | yes | `big-endian` and `network-big-endian` |
+| `bedrock` | yes | `little-endian` and `network-little-endian` |
+| `big-endian` | via `java` | `Encoding::BigEndian`, with modified UTF-8 strings |
+| `little-endian` | via `bedrock` | `Encoding::LittleEndian` |
+| `network-little-endian` | via `bedrock` | `Encoding::NetworkLittleEndian` |
+| `network-big-endian` | via `java` | `Encoding::NetworkBigEndian` |
+| `facet` | no | `nbt::facet`, for `#[derive(Facet)]` types (experimental, see below) |
+| `serde` | no | `nbt::serde`, for `Serialize`/`Deserialize` types, borrowing from the input |
+| `sip-hash` | no | Uses SipHash instead of foldhash for compound keys, for untrusted input with crafted keys |
+
+The `facet` feature is experimental and pinned to an exact facet pre-release, so facet updates can ship in patch versions of `nbt`. Decoding is about three times slower than with `serde`. Requires `facet` as a direct dependency, with the same version `nbt` uses.
 
 ### Usage
 
-- structs:
+Dynamic values, using a `Compound` that keeps keys in insertion order:
 
-    ```rust
-    use facet::Facet;
+```rust
+use nbt::{Encoding, Value, compound};
 
-    #[derive(Facet, Debug, PartialEq)]
-    struct Player {
-        name: String,
-        level: i32,
-        health: f32,
-    }
+let item = compound! {
+    "id" => "minecraft:diamond_sword",
+    "Count" => 1i8,
+    "tag" => compound! { "Damage" => 0i16 },
+};
 
-    let player = Player { name: "Steve".to_owned(), level: 42, health: 19.5 };
-
-    let bytes = nbt::to_be_bytes(&player)?;
-    let decoded: Player = nbt::from_be_bytes(&mut bytes.as_slice())?;
-    assert_eq!(decoded, player);
-    ```
-
-- bedrock:
-
-    ```rust
-    // `level.dat`, world data and other files on disk
-    let disk = nbt::to_le_bytes(&player)?;
-    let player: Player = nbt::from_le_bytes(&mut disk.as_slice())?;
-
-    // packets on the wire - small ints and short strings shrink to a single byte
-    let wire = nbt::to_varint_bytes(&player)?;
-    let player: Player = nbt::from_varint_bytes(&mut wire.as_slice())?;
-    ```
-
-- dynamic values:
-
-    ```rust
-    use nbt::{Compound, Value, ValueList};
-
-    let item = Value::Compound(Compound::from_iter([
-        ("id".into(), Value::String("minecraft:diamond_sword".into())),
-        ("Count".into(), Value::Byte(1)),
-        ("Lore".into(), Value::List(ValueList::Int(vec![1, 2, 3]))),
-    ]));
-
-    let bytes = nbt::to_le_bytes(&item)?;
-    let decoded: Value = nbt::from_le_bytes(&mut bytes.as_slice())?;
-
-    let count = decoded.as_compound().unwrap()[bstr::BStr::new("Count")].as_byte();
-    ```
-
-- snbt:
-
-    ```rust
-    let text = nbt::to_string(&item)?;   // {id:"minecraft:diamond_sword",Count:1b,...}
-    let parsed: Value = nbt::from_string(&text)?;
-    assert_eq!(parsed, item);
-    ```
-
-Decoders read from any `std::io::Read`, so a byte slice, a `File` or a socket all work as-is.
-
-### Wire variants
-
-NBT is one tag model with three byte layouts. Nothing in the data says which one it is, so you have to know what you're holding - exactly like Minecraft does.
-
-| Variant | Encode | Decode | Used by |
-| --- | --- | --- | --- |
-| big-endian | `to_be_bytes` | `from_be_bytes` | Java Edition, most `.nbt` files |
-| little-endian | `to_le_bytes` | `from_le_bytes` | Bedrock, on disk (`level.dat`, worlds) |
-| varint | `to_varint_bytes` | `from_varint_bytes` | Bedrock, over the network |
-
-Each pair is a thin alias over the generic `to_bytes::<E>`/`from_bytes::<E, T>`, for code that is itself generic over the variant.
-
-### Cargo features
-
-| Feature | Default | What it does |
-| --- | --- | --- |
-| `nbt` | yes | The binary codec. |
-| `snbt` | yes | The SNBT text codec (`to_string`/`from_string`). |
-| `preserve_order` | yes | Backs `Compound` with an `IndexMap` so key order survives a round-trip. Without it, `Compound` is a sorted `BTreeMap` and the `indexmap` dependency is dropped. |
-| `error-context` | no | Adds extra context to decoding errors. |
-
-`to_value`/`from_value` need no features at all.
-
-### Examples
-
-Every example is runnable and explains what it's doing as it goes. Start with `hello_world`.
-
-```sh
-cargo run --example hello_world
-cargo run --example snbt --features snbt
+let bytes = nbt::to_vec(&item, Encoding::LittleEndian)?;
+let value: Value = nbt::from_slice(&bytes, Encoding::LittleEndian)?;
+assert_eq!(value.get("Count").and_then(Value::as_byte), Some(1));
+# Ok::<(), nbt::Error>(())
 ```
 
-| Example | What it covers |
+Typed structs with facet. `nbt::serde` has the same functions:
+
+```rust
+use facet::Facet;
+use nbt::Encoding;
+
+#[derive(Facet, Debug, PartialEq)]
+struct Player {
+    name: String,
+    level: i32,
+    inventory: Vec<Item>,
+}
+
+#[derive(Facet, Debug, PartialEq)]
+struct Item {
+    id: String,
+    count: i8,
+}
+
+let player = Player {
+    name: "Steve".into(),
+    level: 42,
+    inventory: vec![Item { id: "minecraft:apple".into(), count: 3 }],
+};
+
+let bytes = nbt::facet::to_vec(&player, Encoding::BigEndian)?;
+let back: Player = nbt::facet::from_slice(&bytes, Encoding::BigEndian)?;
+assert_eq!(back, player);
+# Ok::<(), nbt::Error>(())
+```
+
+Sequences and arrays:
+
+The same rule applies to `Value::from`, `List::from`, `PartialEq` on `Value`, `nbt::facet`
+and `nbt::serde`:
+
+| Rust | NBT tag |
 | --- | --- |
-| [`hello_world`](examples/hello_world.rs) | The thirty-second introduction: derive, encode, decode. |
-| [`structs`](examples/structs.rs) | Which Rust type maps to which NBT tag; `Option`, nesting, renaming, map fields, and the mapping's limits. |
-| [`endianness`](examples/endianness.rs) | The three wire variants and when to use which. |
-| [`value`](examples/value.rs) | The dynamic `Value` tree: building NBT without a schema, the `as_*`/`is_*`/`into_*` accessors, key order. |
-| [`value_conversion`](examples/value_conversion.rs) | `to_value`/`from_value`: struct ⇄ `Value` directly, with no bytes in between. |
-| [`named_root`](examples/named_root.rs) | The document root name and the `Named<T>` wrapper that preserves it. |
-| [`non_utf8`](examples/non_utf8.rs) | NBT strings are raw bytes; `bstr::BString` fields keep them losslessly. |
-| [`unknown_fields`](examples/unknown_fields.rs) | Unknown compound keys are an error by default, plus the `#[facet(nbt::allow_unknown_fields)]` opt-out. |
-| [`errors`](examples/errors.rs) | Malformed, truncated and hostile input, and the typed `nbt::Error` each one produces. |
-| [`snbt`](examples/snbt.rs) | The human-readable SNBT text form. |
-| [`server_dat`](examples/server_dat.rs) | Decoding a real Minecraft `servers.dat`, with a schema and without. |
-| [`in_writer`](examples/in_writer.rs) | Embedding NBT inside a larger byte stream, and reading it back out. |
+| `Vec<T>`, `&[T]`, `[T; N]` | `List` of `T`'s tag, including `Vec<i8>`, `Vec<i32>` and `Vec<i64>` |
+| `Vec<u8>`, `&[u8]`, `[u8; N]`, `serde` bytes | `ByteArray`, the one exception |
+| `ByteArray`, `IntArray`, `LongArray` | `ByteArray`, `IntArray`, `LongArray` |
 
-### Contributing
+NBT's `Byte` is signed, so `Value::Byte`, `List::Byte` and `Vec<i8>` hold `i8`. Byte arrays
+usually hold raw data and use `u8`. A `Value` is only equal to a `Vec` or slice if it is a
+`List` with that element tag, and to an array wrapper if it is that kind of array.
 
-Bug fixes, features, docs and tests are all welcome - see [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
+SNBT:
 
-### License
+```rust
+use nbt::Value;
 
-Licensed under the [Apache License 2.0](LICENSE).
+let value: Value = nbt::snbt::from_str("{name: 'Steve', pos: [I; 1, 64, -3]}")?;
+assert_eq!(value.to_string(), "{name:Steve,pos:[I;1,64,-3]}");
+# Ok::<(), nbt::Error>(())
+```
+
+See the [documentation](https://docs.rs/nbt) for the type mapping, attributes, limits and file headers, and [`examples/`](https://github.com/bedrock-crustaceans/nbt/tree/main/examples) for runnable programs.
+
+### Development
+
+```sh
+cargo test --all-features
+cargo test --no-default-features
+cargo clippy --all-targets --all-features -- -D warnings
+```
+
+Fuzzing requires nightly Rust and [`cargo-fuzz`](https://github.com/rust-fuzz/cargo-fuzz), and works best on Linux:
+
+```sh
+cargo +nightly fuzz run binary   # every encoding: decode, re-encode, compare
+cargo +nightly fuzz run snbt     # parse, print, parse again
+cargo +nightly fuzz run serde    # serde decoding with borrowed fields, against Value
+```
+
+### Benchmarks
+
+The `benches/` crate compares `nbt` with [fastnbt](https://crates.io/crates/fastnbt), [valence_nbt](https://crates.io/crates/valence_nbt), [hematite-nbt](https://crates.io/crates/hematite-nbt), [quartz_nbt](https://crates.io/crates/quartz_nbt), [crab_nbt](https://crates.io/crates/crab_nbt) and [graphite_binary](https://crates.io/crates/graphite_binary) on the Java test files from [simdnbt](https://github.com/azalea-rs/simdnbt). It also covers typed serde decoding and the Bedrock encodings for `nbt` alone. Columns marked `*` need nightly Rust: `cargo +nightly bench --manifest-path benches/Cargo.toml --features nightly`.
+
+```sh
+cargo bench --manifest-path benches/Cargo.toml
+cargo bench --manifest-path benches/Cargo.toml --bench java -- java_decode/level.dat
+```
+
+Median time in microseconds, lower is better, each crate's owned dynamic value (`simdnbt_borrow*` borrows from the input). AMD Ryzen 7 7800X3D, Windows 11, rustc 1.100.0 stable and 1.102.0-nightly (for the `*` columns), default criterion settings, run on an idle machine, so differences under about 10% are noise. Gzip inputs are decompressed once before timing.
+
+Decode:
+
+| file | nbt | fastnbt | valence_nbt | hematite_nbt | quartz_nbt | crab_nbt | graphite_binary | simdnbt_owned* | simdnbt_borrow* | azalea_nbt* |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `bigtest.nbt` | 1.8 | 2.9 | 2.0 | 4.1 | 3.1 | 2.9 | 1.9 | 1.2 | **0.1** | 1.5 |
+| `complex_player.dat` | 16.1 | 30.7 | 22.3 | 36.9 | 34.9 | 30.6 | 19.4 | 14.2 | **0.8** | 12.9 |
+| `level.dat` | 19.6 | 37.5 | 27.8 | 46.1 | 43.6 | 36.6 | 23.6 | 17.5 | **1.0** | 16.0 |
+| `hypixel.nbt` | 52.7 | 81.6 | 60.4 | 101.9 | 96.6 | 88.8 | 53.6 | 37.7 | **2.8** | 37.6 |
+
+Encode:
+
+| file | nbt | fastnbt | valence_nbt | hematite_nbt | quartz_nbt | crab_nbt | graphite_binary | simdnbt_owned* | azalea_nbt* |
+|---|---|---|---|---|---|---|---|---|---|
+| `bigtest.nbt` | **0.4** | 1.8 | 0.6 | 1.2 | 0.7 | 6.4 | 0.4 | 0.6 | 0.5 |
+| `complex_player.dat` | 3.1 | 15.3 | 3.7 | 4.1 | 3.9 | 61.1 | 2.2 | **1.8** | 1.9 |
+| `level.dat` | 3.7 | 18.8 | 4.6 | 5.1 | 4.8 | 72.4 | 2.6 | **2.2** | 2.5 |
+| `hypixel.nbt` | 8.4 | 37.9 | 14.3 | 14.5 | 13.9 | 192.4 | 6.0 | **4.7** | 5.2 |
+
+simdnbt_borrow is left out because its borrowed writer (simdnbt 0.11.0) writes an extra `TAG_End` after the root compound.

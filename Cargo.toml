@@ -40,6 +40,42 @@ hashbrown = { version = "0.17.2", default-features = false, optional = true }
 foldhash = { version = "0.2.0", default-features = false }
 serde = { version = "1.0.230", default-features = false, features = ["std"], optional = true }
 
+[[example]]
+name = "level_dat"
+required-features = ["little-endian"]
+
+[[example]]
+name = "encodings"
+required-features = ["java", "bedrock", "facet"]
+
+[[example]]
+name = "errors"
+required-features = ["big-endian", "network-little-endian", "facet"]
+
+[[example]]
+name = "hello_world"
+required-features = ["big-endian", "facet"]
+
+[[example]]
+name = "server_dat"
+required-features = ["big-endian", "facet"]
+
+[[example]]
+name = "snbt"
+required-features = ["snbt", "big-endian", "facet"]
+
+[[example]]
+name = "structs"
+required-features = ["little-endian", "facet"]
+
+[[example]]
+name = "value"
+required-features = ["little-endian", "facet"]
+
+[[example]]
+name = "serde"
+required-features = ["big-endian", "serde"]
+
 [dev-dependencies]
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 serde = { version = "1.0.230", features = ["derive"] }
